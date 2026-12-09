@@ -367,8 +367,8 @@ button {
   right: 24px;
   z-index: 11;
   width: 304px;
-  max-height: calc(100% - 190px);
-  padding: 18px;
+  max-height: calc(100% - 120px);
+  padding: 16px;
   overflow: auto;
   border: 1px solid var(--panel-border);
   border-radius: 5px;
@@ -416,9 +416,9 @@ button {
 .province-stats {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 11px;
+  gap: 8px;
   margin: 0;
-  padding: 14px 0;
+  padding: 10px 0;
   border-top: 1px solid var(--panel-border);
   border-bottom: 1px solid var(--panel-border);
 }
@@ -446,8 +446,8 @@ button {
 .province-actions {
   display: flex;
   flex-direction: column;
-  gap: 7px;
-  margin-top: 14px;
+  gap: 6px;
+  margin-top: 12px;
 }
 
 .action-row {
@@ -512,9 +512,129 @@ button {
   color: #ffd3d3;
 }
 
+.template-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.template-picker label {
+  font-size: 8px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--muted-dim);
+}
+
+.template-select {
+  width: 100%;
+  height: 32px;
+  padding: 0 8px;
+  border: 1px solid var(--panel-border-strong);
+  border-radius: 3px;
+  outline: none;
+  background: rgba(0, 0, 0, 0.25);
+  color: var(--text);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.template-select:focus {
+  border-color: var(--accent-line);
+}
+
+.template-stats {
+  margin: 0;
+  font-size: 9px;
+  line-height: 1.4;
+  color: var(--muted);
+}
+
+.buildings-panel {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--panel-border);
+}
+
+.buildings-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.building-slots {
+  font-size: 9px;
+  color: var(--muted-dim);
+  font-variant-numeric: tabular-nums;
+}
+
+.building-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 6px;
+}
+
+.building-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 10px;
+}
+
+.building-name {
+  flex: 1;
+  color: #c7d4e2;
+}
+
+.building-row b {
+  min-width: 14px;
+  color: var(--accent);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
+.building-effect {
+  font-size: 8px;
+  color: var(--muted-dim);
+  white-space: nowrap;
+}
+
+.building-button {
+  width: 40px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid var(--panel-border-strong);
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--text);
+  cursor: pointer;
+  font-size: 9px;
+  font-variant-numeric: tabular-nums;
+  transition: border-color 120ms ease, background 120ms ease, color 120ms ease;
+}
+
+.building-button:hover:not(:disabled) {
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.building-button:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.construction-status {
+  margin: 8px 0 0;
+  font-size: 9px;
+  line-height: 1.4;
+  color: var(--success);
+}
+
 .province-hint {
-  margin: 12px 0 0;
-  padding-top: 11px;
+  margin: 10px 0 0;
+  padding-top: 9px;
   border-top: 1px solid var(--panel-border);
   font-size: 10px;
   line-height: 1.5;
@@ -601,7 +721,8 @@ button {
 }
 
 .log-recruit,
-.log-move {
+.log-move,
+.log-build {
   color: #b7e6c9;
 }
 
@@ -611,7 +732,7 @@ button {
 
 .map-controls {
   position: absolute;
-  right: 24px;
+  right: 344px;
   bottom: 80px;
   z-index: 11;
   display: flex;
@@ -728,6 +849,51 @@ button {
 .toast-danger {
   border-color: rgba(255, 124, 124, 0.5);
   color: #ffc5c5;
+}
+
+.update-banner {
+  position: fixed;
+  right: 24px;
+  bottom: 24px;
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: min(460px, calc(100vw - 32px));
+  padding: 10px 12px;
+  border: 1px solid var(--accent-line);
+  border-radius: 4px;
+  background: rgba(5, 12, 20, 0.97);
+  box-shadow: var(--shadow);
+}
+
+.update-banner span {
+  flex: 1;
+  font-size: 11px;
+  line-height: 1.4;
+  color: #dce6f1;
+}
+
+.update-banner .button {
+  min-height: 30px;
+  padding: 6px 10px;
+  font-size: 10px;
+  white-space: nowrap;
+}
+
+.update-banner .icon-button {
+  width: 28px;
+  height: 28px;
+  flex: none;
+  font-size: 13px;
+}
+
+@media (max-width: 760px) {
+  .update-banner {
+    left: 12px;
+    right: 12px;
+    bottom: 12px;
+  }
 }
 
 /* ------------------------------------------------------------------ */
@@ -1336,7 +1502,7 @@ button {
   }
 
   .map-controls {
-    right: 18px;
+    right: 336px;
   }
 }
 

@@ -2,14 +2,25 @@
 // бой, ИИ, победа. Модуль не знает о DOM и Canvas — его можно тестировать
 // в Node.
 
-import { chance, hashString } from './rng.js';
+import { chance, hashString, nextRandom } from './rng.js';
 import { resolveBattle } from './combat.js';
 import {
+  buildStructure,
+  buildingCount,
   collectMonthlyIncome,
   getStationaryArmy,
   refreshPowerStats,
-  recruitDivision
+  recruitDivision,
+  startingBuildingsFor
 } from './economy.js';
+import {
+  addUnits,
+  detachUnits,
+  emptyUnits,
+  templateOf,
+  totalUnits,
+  weightedStat
+} from './units.js';
 
 const LOG_LIMIT = 100;
 const SIMULATION_STEP = 0.1;
@@ -24,7 +35,7 @@ export function createGame(world, { playerId, seed = Date.now(), balance }) {
   if (!player) throw new Error(`Неизвестная страна: ${playerId}`);
 
   const state = {
-    version: 3,
+    version: 4,
     seed: seed >>> 0,
     rngState: (seed >>> 0) || 1,
     time: 1,
@@ -70,12 +81,20 @@ export function createGame(world, { playerId, seed = Date.now(), balance }) {
       population: 0,
       netIncome: 0
     };
-    state.territories[country.id] = { ownerId: country.id };
+    state.territories[country.id] = {
+      ownerId: country.id,
+      buildings: startingBuildingsFor(country, balance),
+      construction: null
+    };
+    const startingDivisions = startingDivisionsFor(country, balance);
+    const units = emptyUnits();
+    units.infantry = startingDivisions;
     state.armies.push({
       id: `army-${state.nextArmyId++}`,
       ownerId: country.id,
       countryId: country.id,
-      divisions: startingDivisionsFor(country, balance),
+      units,
+      divisions: startingDivisions,
       moving: null,
       readyAt: 0
     });
@@ -115,14 +134,38 @@ export function hasEnemyNeighbor(world, state, countryId, powerId) {
 }
 
 export function getDefendingDivisions(state, countryId) {
+  return totalUnits(getDefenderUnits(state, countryId));
+}
+
+function getDefenderUnits(state, countryId) {
   const ownerId = state.territories[countryId]?.ownerId;
-  if (!ownerId) return 0;
-  let total = 0;
+  const units = emptyUnits();
+  if (!ownerId) return units;
   for (const army of state.armies) {
     if (army.moving || army.countryId !== countryId || army.ownerId !== ownerId) continue;
-    total += army.divisions;
+    addUnits(units, army.units);
   }
-  return total;
+  return units;
+}
+
+function applyLosses(units, losses, state) {
+  let remaining = Math.max(0, Math.floor(losses));
+  while (remaining > 0) {
+    const total = totalUnits(units);
+    if (total <= 0) break;
+    let pick = nextRandom(state) * total;
+    let removed = false;
+    for (const type of ['infantry', 'artillery', 'motorized', 'armor']) {
+      if (pick < (units[type] ?? 0)) {
+        units[type] -= 1;
+        removed = true;
+        break;
+      }
+      pick -= units[type] ?? 0;
+    }
+    if (!removed) break;
+    remaining -= 1;
+  }
 }
 
 export function setSpeed(state, speed) {
@@ -157,7 +200,8 @@ function createOrder(world, state, armyId, toId, balance, { amount, hostile }) {
   if (state.time < (army.readyAt ?? 0)) {
     return { ok: false, reason: 'Дивизии ещё не готовы к новому приказу' };
   }
-  if (army.divisions < 2) {
+  const total = totalUnits(army.units);
+  if (total < 2) {
     return { ok: false, reason: 'Нужно минимум 2 дивизии: одна остаётся в стране' };
   }
 
@@ -172,20 +216,35 @@ function createOrder(world, state, armyId, toId, balance, { amount, hostile }) {
     return { ok: false, reason: 'Страна принадлежит противнику' };
   }
 
-  const maxSend = army.divisions - 1;
-  const send = amount == null ? maxSend : Math.max(1, Math.min(maxSend, Math.floor(amount)));
-  if (send < 1) return { ok: false, reason: 'Некому выступать' };
+  let sendUnits;
+  if (amount == null) {
+    sendUnits = { ...army.units };
+    const leave = detachUnits(sendUnits, 1);
+    army.units = leave;
+  } else {
+    const maxSend = total - 1;
+    const sendCount = Math.max(1, Math.min(maxSend, Math.floor(amount)));
+    sendUnits = detachUnits(army.units, sendCount);
+  }
+
+  const sent = totalUnits(sendUnits);
+  if (sent < 1) return { ok: false, reason: 'Некому выступать' };
 
   const sea = !from.neighbors.includes(toId) && from.seaNeighbors.includes(toId);
-  army.divisions -= send;
+  const speed = Math.max(0.5, weightedStat(sendUnits, balance, 'speed'));
+  const baseMonths = sea
+    ? (balance.army?.seaMoveMonths ?? 1.8)
+    : (balance.army?.moveMonths ?? 1);
+  army.divisions = totalUnits(army.units);
   army.readyAt = state.time + (balance.army?.cooldownMonths ?? 0.5);
 
   const movingArmy = {
     id: `army-${state.nextArmyId++}`,
     ownerId: army.ownerId,
     countryId: army.countryId,
-    divisions: send,
-    moving: { fromId: army.countryId, toId, progress: 0, sea },
+    units: sendUnits,
+    divisions: sent,
+    moving: { fromId: army.countryId, toId, progress: 0, sea, duration: baseMonths / speed },
     readyAt: 0
   };
   state.armies.push(movingArmy);
@@ -196,7 +255,7 @@ function createOrder(world, state, armyId, toId, balance, { amount, hostile }) {
     armyId: movingArmy.id,
     fromId: army.countryId,
     toId,
-    amount: send,
+    amount: sent,
     sea,
     hostile
   };
@@ -218,9 +277,9 @@ export function advanceTime(world, state, balance, dtMonths) {
     const arrivals = [];
     for (const army of state.armies) {
       if (!army.moving) continue;
-      const duration = army.moving.sea
+      const duration = army.moving.duration ?? (army.moving.sea
         ? (balance.army?.seaMoveMonths ?? 1.8)
-        : (balance.army?.moveMonths ?? 1);
+        : (balance.army?.moveMonths ?? 1));
       army.moving.progress += step / Math.max(0.001, duration);
       if (army.moving.progress >= 1) arrivals.push(army);
     }
@@ -235,19 +294,25 @@ export function advanceTime(world, state, balance, dtMonths) {
       state.monthAccumulator = Math.max(0, state.monthAccumulator - 1);
       const income = collectMonthlyIncome(world, state, balance);
       for (const event of income.events) {
-        const power = state.powers[event.powerId];
-        const name = world.countriesById.get(event.powerId)?.name ?? event.powerId;
-        addLog(
-          state,
-          `${name}: не хватило денег на содержание — расформировано ${event.count} див.`,
-          'upkeep'
-        );
-        if (power) power.lastDisband = event.count;
+        if (event.type === 'construction') {
+          const country = world.countriesById.get(event.countryId);
+          const building = balance.buildings?.types?.[event.buildingType]?.name ?? 'сооружение';
+          addLog(state, `${country?.name ?? event.countryId}: построено — ${building}.`, 'build');
+        } else if (event.type === 'disband') {
+          const power = state.powers[event.powerId];
+          const name = world.countriesById.get(event.powerId)?.name ?? event.powerId;
+          addLog(
+            state,
+            `${name}: не хватило денег на содержание — расформировано ${event.count} див.`,
+            'upkeep'
+          );
+          if (power) power.lastDisband = event.count;
+        }
         events.push(event);
       }
 
       const ai = runAI(world, state, balance);
-      if (ai && (ai.attacks > 0 || ai.recruits > 0 || ai.moves > 0)) {
+      if (ai && (ai.attacks > 0 || ai.recruits > 0 || ai.moves > 0 || ai.builds > 0)) {
         events.push({ type: 'ai', ...ai });
       }
 
@@ -276,14 +341,16 @@ function arriveArmy(world, state, army, balance) {
 
   if (targetOwnerId === ownerId) {
     const stationary = getStationaryArmy(state, move.toId, ownerId);
-    const divisions = army.divisions;
+    const divisions = totalUnits(army.units);
     if (stationary) {
-      stationary.divisions += divisions;
+      addUnits(stationary.units, army.units);
+      stationary.divisions = totalUnits(stationary.units);
       stationary.readyAt = Math.max(stationary.readyAt ?? 0, state.time + cooldown);
       removeArmy(state, army);
     } else {
       army.countryId = move.toId;
       army.moving = null;
+      army.divisions = totalUnits(army.units);
       army.readyAt = state.time + cooldown;
     }
     refreshPowerStats(world, state, balance);
@@ -296,15 +363,16 @@ function arriveArmy(world, state, army, balance) {
     };
   }
 
-  const defenders = getDefendingDivisions(state, move.toId);
+  const defenderUnits = getDefenderUnits(state, move.toId);
+  const defenders = totalUnits(defenderUnits);
   const terrain = balance.terrainDefense[to.terrain] ?? 1;
   const defenderPower = state.powers[targetOwnerId];
   const attackerPower = state.powers[ownerId];
   const playerInvolved = ownerId === state.playerId || targetOwnerId === state.playerId;
 
   if (defenders === 0) {
-    const divisions = army.divisions;
-    captureCountry(world, state, army, move.toId, divisions, balance);
+    const divisions = totalUnits(army.units);
+    captureCountry(world, state, army, move.toId, army.units, balance);
     const event = {
       type: 'capture',
       attackerId: ownerId,
@@ -329,11 +397,17 @@ function arriveArmy(world, state, army, balance) {
     return event;
   }
 
-  const result = resolveBattle(state, army.divisions, defenders, {
+  const attackerQuality = weightedStat(army.units, balance, 'attack');
+  const defenderQuality = weightedStat(defenderUnits, balance, 'defense');
+  const result = resolveBattle(state, totalUnits(army.units), defenders, {
     terrain,
     sea: move.sea,
-    balance
+    balance,
+    attackerQuality,
+    defenderQuality
   });
+  applyLosses(army.units, result.attackerLoss, state);
+  applyLosses(defenderUnits, result.defenderLoss, state);
 
   state.lastBattle = {
     fromId: move.fromId,
@@ -345,13 +419,13 @@ function arriveArmy(world, state, army, balance) {
   };
 
   if (result.captured) {
-    captureCountry(world, state, army, move.toId, result.attackerSurvivors, balance);
+    captureCountry(world, state, army, move.toId, army.units, balance);
     const event = {
       type: 'capture',
       attackerId: ownerId,
       defenderId: targetOwnerId,
       toId: move.toId,
-      divisions: result.attackerSurvivors,
+      divisions: totalUnits(army.units),
       ...result
     };
     if (playerInvolved) {
@@ -373,21 +447,24 @@ function arriveArmy(world, state, army, balance) {
   // Атака отбита: выжившие возвращаются в исходную страну.
   const defenderArmy = getDefenderArmy(state, move.toId);
   if (defenderArmy) {
-    defenderArmy.divisions = result.defenderSurvivors;
+    defenderArmy.units = defenderUnits;
+    defenderArmy.divisions = totalUnits(defenderUnits);
     defenderArmy.readyAt = state.time + cooldown;
     removeOtherDefenderArmies(state, move.toId, defenderArmy);
   }
+  const attackerSurvivors = totalUnits(army.units);
   const originArmy = getStationaryArmy(state, move.fromId, ownerId);
-  if (result.attackerSurvivors === 0) {
+  if (attackerSurvivors === 0) {
     removeArmy(state, army);
   } else if (originArmy && originArmy !== army) {
-    originArmy.divisions += result.attackerSurvivors;
+    addUnits(originArmy.units, army.units);
+    originArmy.divisions = totalUnits(originArmy.units);
     originArmy.readyAt = state.time + cooldown;
     removeArmy(state, army);
   } else {
     army.countryId = move.fromId;
     army.moving = null;
-    army.divisions = result.attackerSurvivors;
+    army.divisions = totalUnits(army.units);
     army.readyAt = state.time + cooldown;
   }
   refreshPowerStats(world, state, balance);
@@ -412,7 +489,7 @@ function arriveArmy(world, state, army, balance) {
   };
 }
 
-function captureCountry(world, state, army, countryId, divisions, balance) {
+function captureCountry(world, state, army, countryId, units, balance) {
   const defenderId = state.territories[countryId]?.ownerId;
   state.territories[countryId].ownerId = army.ownerId;
 
@@ -423,13 +500,15 @@ function captureCountry(world, state, army, countryId, divisions, balance) {
 
   const existing = getStationaryArmy(state, countryId, army.ownerId);
   if (existing && existing !== army) {
-    existing.divisions += divisions;
+    addUnits(existing.units, units);
+    existing.divisions = totalUnits(existing.units);
     existing.readyAt = state.time + (balance.army?.cooldownMonths ?? 0.5);
     removeArmy(state, army);
   } else {
     army.countryId = countryId;
     army.moving = null;
-    army.divisions = divisions;
+    army.units = units;
+    army.divisions = totalUnits(units);
     army.readyAt = state.time + (balance.army?.cooldownMonths ?? 0.5);
   }
 
@@ -462,7 +541,7 @@ function removeArmy(state, army) {
 }
 
 export function runAI(world, state, balance) {
-  const summary = { attacks: 0, captures: 0, eliminations: 0, recruits: 0, moves: 0 };
+  const summary = { attacks: 0, captures: 0, eliminations: 0, recruits: 0, moves: 0, builds: 0 };
 
   for (const power of Object.values(state.powers)) {
     if (!power.ai || !power.alive || state.status !== 'playing') continue;
@@ -474,11 +553,13 @@ export function runAI(world, state, balance) {
 
     const recruitAttempts = Math.min(4, 1 + Math.floor(power.income / 40));
     for (let attempt = 0; attempt < recruitAttempts; attempt += 1) {
-      if (power.manpower < (balance.economy.divisionManpower ?? 20)) break;
-      if (power.equipment < (balance.economy.divisionEquipment ?? 15)) break;
+      const templateId = chooseAITemplate(power, balance);
+      const template = templateOf(balance, templateId);
+      if (power.manpower < (template.manpower ?? 20)) break;
+      if (power.equipment < (template.equipment ?? 15)) break;
       if (!chance(state, 0.65)) continue;
       const target = chooseRecruitCountry(state, power, border);
-      if (target && recruitDivision(world, state, target, balance).ok) {
+      if (target && recruitDivision(world, state, target, templateId, balance).ok) {
         summary.recruits += 1;
       }
     }
@@ -503,10 +584,19 @@ export function runAI(world, state, balance) {
       const moved = reinforce(world, state, power, border, balance);
       if (moved) summary.moves += 1;
     }
+
+    if (state.time > 3 && owned.length > 0) {
+      const built = buildForAI(world, state, power, owned, balance);
+      if (built) summary.builds += 1;
+    }
   }
 
-  if (summary.attacks > 0 && Math.floor(state.time) % 3 === 0) {
-    addLog(state, `ИИ: приказов на атаку — ${summary.attacks}.`, 'ai');
+  if ((summary.attacks > 0 || summary.builds > 0) && Math.floor(state.time) % 3 === 0) {
+    addLog(
+      state,
+      `ИИ: приказов на атаку — ${summary.attacks}, строек — ${summary.builds}.`,
+      'ai'
+    );
   }
 
   return summary;
@@ -527,12 +617,17 @@ function collectAIAttackCandidates(world, state, power, balance) {
       if (!to) continue;
 
       const defenders = getDefendingDivisions(state, toId);
-      const attackers = army.divisions - 1;
+      const attackers = totalUnits(army.units) - 1;
       const sea = !from.neighbors.includes(toId);
-      const attackPower = attackers * balance.combat.attackPower *
+      const attackQuality = weightedStat(army.units, balance, 'attack');
+      const defenderQuality = weightedStat(getDefenderUnits(state, toId), balance, 'defense');
+      const attackPower = attackers * balance.combat.attackPower * attackQuality *
         (sea ? 1 - balance.combat.seaAttackPenalty : 1);
       const terrain = balance.terrainDefense[to.terrain] ?? 1;
-      const defensePower = Math.max(1, (defenders + 1) * balance.combat.defensePower * terrain);
+      const defensePower = Math.max(
+        1,
+        (defenders + 1) * balance.combat.defensePower * terrain * defenderQuality
+      );
       candidates.push({ armyId: army.id, toId, score: attackPower / defensePower, sea });
     }
   }
@@ -546,6 +641,38 @@ function chooseRecruitCountry(state, power, border) {
     return (armyA?.divisions ?? 0) - (armyB?.divisions ?? 0);
   });
   return sorted[0] ?? null;
+}
+
+function chooseAITemplate(power, balance) {
+  const templates = balance.divisions?.templates ?? {};
+  if (templates.armor && power.equipment >= 55 && power.income >= 80) return 'armor';
+  if (templates.artillery && power.equipment >= 35) return 'artillery';
+  if (templates.motorized && power.equipment >= 30) return 'motorized';
+  return 'infantry';
+}
+
+function chooseAIBuilding(power) {
+  if (power.factoryCount < 2) return 'factory';
+  if (power.mineCount < 2) return 'mine';
+  if (power.powerCount < 1 && power.income >= 60) return 'power';
+  if (power.factoryCount < 4) return 'factory';
+  return 'mine';
+}
+
+function buildForAI(world, state, power, owned, balance) {
+  const type = chooseAIBuilding(power);
+  const config = balance.buildings?.types?.[type];
+  if (!config) return false;
+  if (power.treasury < (config.treasury ?? 0) * 2) return false;
+  if (power.equipment < (config.equipment ?? 0) + 20) return false;
+
+  for (const countryId of owned) {
+    const territory = state.territories[countryId];
+    if (!territory || territory.construction) continue;
+    if (buildingCount(territory) >= (balance.buildings?.maxPerCountry ?? 10)) continue;
+    if (buildStructure(world, state, countryId, type, balance).ok) return true;
+  }
+  return false;
 }
 
 function reinforce(world, state, power, border, balance) {

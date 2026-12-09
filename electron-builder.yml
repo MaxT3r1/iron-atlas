@@ -26,6 +26,11 @@ files:
 
 asar: true
 
+publish:
+  provider: github
+  owner: MaxT3r1
+  repo: iron-atlas
+
 win:
   target:
     - target: nsis

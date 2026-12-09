@@ -1,11 +1,12 @@
 // Сохранение партии. В localStorage лежат только динамика: владельцы стран,
-// армии, ресурсы и журнал. Геометрия и справочники остаются в data/world.
+// армии, сооружения, ресурсы и журнал. Геометрия и справочники остаются в data/world.
 
 import { createGame } from './game.js';
-import { refreshPowerStats } from './economy.js';
+import { emptyBuildings, refreshPowerStats } from './economy.js';
+import { UNIT_TYPES, totalUnits } from './units.js';
 
-export const SAVE_KEY = 'iron-atlas-save-v3';
-export const SAVE_VERSION = 3;
+export const SAVE_KEY = 'iron-atlas-save-v4';
+export const SAVE_VERSION = 4;
 
 export function serializeSave(state) {
   return {
@@ -30,13 +31,20 @@ export function serializeSave(state) {
       ])
     ),
     territories: Object.fromEntries(
-      Object.entries(state.territories).map(([id, territory]) => [id, territory.ownerId])
+      Object.entries(state.territories).map(([id, territory]) => [
+        id,
+        {
+          ownerId: territory.ownerId,
+          buildings: { ...(territory.buildings ?? emptyBuildings()) },
+          construction: territory.construction ? { ...territory.construction } : null
+        }
+      ])
     ),
     armies: state.armies.map((army) => ({
       id: army.id,
       ownerId: army.ownerId,
       countryId: army.countryId,
-      divisions: army.divisions,
+      units: { ...army.units },
       moving: army.moving ? { ...army.moving } : null,
       readyAt: army.readyAt ?? 0
     }))
@@ -74,9 +82,30 @@ export function restoreGame(world, save, balance) {
     power.alive = Boolean(saved.alive);
   }
 
-  for (const [id, ownerId] of Object.entries(save.territories ?? {})) {
-    if (!state.territories[id] || !state.powers[ownerId]) return null;
-    state.territories[id].ownerId = ownerId;
+  for (const [id, saved] of Object.entries(save.territories ?? {})) {
+    const territory = state.territories[id];
+    if (!territory || !saved || !state.powers[saved.ownerId]) return null;
+    territory.ownerId = saved.ownerId;
+    territory.buildings = {
+      factory: Math.max(0, Math.floor(Number(saved.buildings?.factory) || 0)),
+      mine: Math.max(0, Math.floor(Number(saved.buildings?.mine) || 0)),
+      power: Math.max(0, Math.floor(Number(saved.buildings?.power) || 0))
+    };
+
+    if (saved.construction) {
+      const type = saved.construction.type;
+      const monthsLeft = Math.floor(Number(saved.construction.monthsLeft));
+      if (!balance.buildings?.types?.[type] || !Number.isFinite(monthsLeft) || monthsLeft < 0) {
+        return null;
+      }
+      territory.construction = {
+        type,
+        monthsLeft,
+        totalMonths: Math.max(monthsLeft, Math.floor(Number(saved.construction.totalMonths) || monthsLeft))
+      };
+    } else {
+      territory.construction = null;
+    }
   }
 
   if (Array.isArray(save.armies)) {
@@ -84,8 +113,13 @@ export function restoreGame(world, save, balance) {
     for (const saved of save.armies) {
       if (!saved || !state.powers[saved.ownerId]) return null;
       if (!world.countriesById.has(saved.countryId)) return null;
-      const divisions = Number(saved.divisions);
-      if (!Number.isFinite(divisions) || divisions < 0) return null;
+
+      const units = {};
+      for (const type of UNIT_TYPES) {
+        const count = Number(saved.units?.[type]);
+        if (!Number.isFinite(count) || count < 0) return null;
+        units[type] = Math.floor(count);
+      }
 
       let moving = null;
       if (saved.moving) {
@@ -97,7 +131,10 @@ export function restoreGame(world, save, balance) {
           fromId: saved.moving.fromId,
           toId: saved.moving.toId,
           progress,
-          sea: Boolean(saved.moving.sea)
+          sea: Boolean(saved.moving.sea),
+          duration: Number.isFinite(Number(saved.moving.duration))
+            ? Number(saved.moving.duration)
+            : undefined
         };
       }
 
@@ -105,7 +142,8 @@ export function restoreGame(world, save, balance) {
         id: String(saved.id),
         ownerId: saved.ownerId,
         countryId: saved.countryId,
-        divisions: Math.max(0, Math.round(divisions)),
+        units,
+        divisions: totalUnits(units),
         moving,
         readyAt: Number.isFinite(Number(saved.readyAt)) ? Number(saved.readyAt) : 0
       });

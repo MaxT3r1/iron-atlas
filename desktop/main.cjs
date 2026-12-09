@@ -3,7 +3,8 @@
 // Electron-обёртка: отдаёт статическую игру через привилегированную схему app://
 // и не требует ни локального сервера, ни доступа к Node из страницы.
 
-const { app, BrowserWindow, protocol, shell } = require('electron');
+const { app, BrowserWindow, ipcMain, protocol, shell } = require('electron');
+const { autoUpdater } = require('electron-updater');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -106,7 +107,8 @@ function createWindow() {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
-      spellcheck: false
+      spellcheck: false,
+      preload: path.join(__dirname, 'preload.cjs')
     }
   });
 
@@ -166,7 +168,8 @@ function runSmokeTest() {
             return list ? { client: list.clientHeight, scroll: list.scrollHeight } : null;
           })(),
           loadingHidden: document.getElementById('loading')?.hidden ?? null,
-          hasDebugHook: Boolean(window.__IRON_ATLAS__)
+          hasDebugHook: Boolean(window.__IRON_ATLAS__),
+          hasUpdater: Boolean(window.ironAtlasUpdater)
         })`);
         return state.hasDebugHook && state.startVisible && state.loadingHidden ? state : null;
       });
@@ -176,6 +179,9 @@ function runSmokeTest() {
       }
       if (initial.countryRows < 100) {
         throw new Error(`Слишком короткий список стран: ${initial.countryRows}`);
+      }
+      if (!initial.hasUpdater) {
+        throw new Error('Preload автообновления не загрузился');
       }
 
       await mainWindow.webContents.executeJavaScript(`window.__IRON_ATLAS__.startGame('de')`);
@@ -188,7 +194,9 @@ function runSmokeTest() {
           panel: document.getElementById('province-name')?.textContent ?? null,
           equipment: document.getElementById('hud-equipment')?.textContent ?? null,
           speed: window.__IRON_ATLAS__?.game?.speed ?? null,
-          time: window.__IRON_ATLAS__?.game?.time ?? null
+          time: window.__IRON_ATLAS__?.game?.time ?? null,
+          templates: document.querySelectorAll('#division-template option').length,
+          buildings: document.querySelectorAll('.building-row').length
         })`);
         return state.startHidden === true && state.status === 'playing' ? state : null;
       });
@@ -226,6 +234,8 @@ function runSmokeTest() {
         gameTime: started.turn,
         gamePanel: started.panel,
         gameEquipment: started.equipment,
+        gameTemplates: started.templates,
+        gameBuildings: started.buildings,
         gameSpeed: started.speed,
         timeAfterAdvance: afterAdvance.time,
         turnAfterAdvance: afterAdvance.turn,
@@ -256,9 +266,66 @@ async function waitFor(check, { attempts = 80, delay = 200 } = {}) {
   throw new Error('SMOKE_WAIT_TIMEOUT');
 }
 
+function sendUpdateStatus(status) {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('update-status', status);
+  }
+}
+
+function setupAutoUpdater() {
+  ipcMain.on('update-install', () => {
+    autoUpdater.quitAndInstall();
+  });
+  ipcMain.on('update-check', () => {
+    if (!app.isPackaged) return;
+    autoUpdater.checkForUpdates().catch((error) => {
+      console.error('Update check failed:', error);
+    });
+  });
+
+  if (SMOKE_TEST || !app.isPackaged) return;
+
+  autoUpdater.autoDownload = true;
+  autoUpdater.autoInstallOnAppQuit = true;
+  autoUpdater.allowPrerelease = false;
+  autoUpdater.logger = console;
+
+  autoUpdater.on('checking-for-update', () => {
+    sendUpdateStatus({ state: 'checking' });
+  });
+  autoUpdater.on('update-available', (info) => {
+    sendUpdateStatus({ state: 'available', version: info.version });
+  });
+  autoUpdater.on('update-not-available', () => {
+    sendUpdateStatus({ state: 'none' });
+  });
+  autoUpdater.on('download-progress', (progress) => {
+    sendUpdateStatus({
+      state: 'downloading',
+      percent: Math.round(progress.percent || 0)
+    });
+  });
+  autoUpdater.on('update-downloaded', (info) => {
+    sendUpdateStatus({ state: 'downloaded', version: info.version });
+  });
+  autoUpdater.on('error', (error) => {
+    console.error('Auto-update error:', error);
+    sendUpdateStatus({ state: 'error', message: String(error?.message ?? error) });
+  });
+
+  const check = () => {
+    autoUpdater.checkForUpdates().catch((error) => {
+      console.error('Update check failed:', error);
+    });
+  };
+  setTimeout(check, 10000);
+  setInterval(check, 6 * 60 * 60 * 1000);
+}
+
 app.whenReady().then(() => {
   protocol.handle(APP_SCHEME, serveFile);
   createWindow();
+  setupAutoUpdater();
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();

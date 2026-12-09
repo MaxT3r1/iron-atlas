@@ -17,7 +17,8 @@ import {
   setSpeed,
   togglePause
 } from './core/game.js';
-import { recruitDivision } from './core/economy.js';
+import { buildStructure, recruitDivision } from './core/economy.js';
+import { addUnits, emptyUnits, totalUnits } from './core/units.js';
 import {
   clearSavedGame,
   loadFromStorage,
@@ -80,6 +81,7 @@ async function boot() {
 
     hud.hideLoading();
     openStartScreen();
+    initUpdater();
 
     window.__IRON_ATLAS__ = {
       camera,
@@ -111,6 +113,39 @@ async function boot() {
   }
 }
 
+function initUpdater() {
+  const banner = document.getElementById('update-banner');
+  const text = document.getElementById('update-text');
+  const installButton = document.getElementById('update-install');
+  const dismissButton = document.getElementById('update-dismiss');
+  const updater = window.ironAtlasUpdater;
+  if (!banner || !text || !installButton || !updater) return;
+
+  installButton.addEventListener('click', () => updater.install());
+  dismissButton?.addEventListener('click', () => {
+    banner.hidden = true;
+  });
+
+  updater.onStatus((status) => {
+    if (!status) return;
+    if (status.state === 'available') {
+      banner.hidden = false;
+      installButton.hidden = true;
+      text.textContent = `Доступно обновление ${status.version}. Загрузка…`;
+    } else if (status.state === 'downloading') {
+      banner.hidden = false;
+      installButton.hidden = true;
+      text.textContent = `Загрузка обновления… ${status.percent ?? 0}%`;
+    } else if (status.state === 'downloaded') {
+      banner.hidden = false;
+      installButton.hidden = false;
+      text.textContent = `Обновление ${status.version ?? ''} готово. Перезапустите игру.`;
+    } else if (status.state === 'none' || status.state === 'checking' || status.state === 'error') {
+      banner.hidden = true;
+    }
+  });
+}
+
 function bindUi() {
   document.getElementById('time-pause')?.addEventListener('click', handleTogglePause);
   document.getElementById('speed-1')?.addEventListener('click', () => handleSpeed(1));
@@ -120,6 +155,10 @@ function bindUi() {
   document.getElementById('action-recruit')?.addEventListener('click', handleRecruit);
   document.getElementById('action-move')?.addEventListener('click', () => toggleActionMode('move'));
   document.getElementById('action-attack')?.addEventListener('click', () => toggleActionMode('attack'));
+  document.getElementById('division-template')?.addEventListener('change', refreshUI);
+  document.getElementById('build-factory')?.addEventListener('click', () => handleBuild('factory'));
+  document.getElementById('build-mine')?.addEventListener('click', () => handleBuild('mine'));
+  document.getElementById('build-power')?.addEventListener('click', () => handleBuild('power'));
 
   document.getElementById('zoom-in')?.addEventListener('click', () => {
     camera.zoomByCenter(CONFIG.zoom.buttonStep);
@@ -217,6 +256,10 @@ function handleEvents(events) {
       } else if (event.defenderId === game.playerId) {
         hud.showToast(`Атака на страну ${target?.name ?? '—'} отбита!`, 'success', 3000);
       }
+    } else if (event.type === 'construction' && event.ownerId === game.playerId) {
+      const country = world.countriesById.get(event.countryId);
+      const building = world.balance.buildings?.types?.[event.buildingType]?.name ?? 'Сооружение';
+      hud.showToast(`${building} построен: ${country?.name ?? '—'}.`, 'success', 3000);
     } else if (event.type === 'disband' && event.powerId === game.playerId) {
       hud.showToast(
         `Не хватило денег на содержание: расформировано ${event.count} див.`,
@@ -445,8 +488,11 @@ function getArmyForPanel(countryId) {
     (army) => !army.moving && army.countryId === countryId && army.ownerId === ownerId
   );
   if (armies.length === 0) return null;
+  const units = emptyUnits();
+  for (const army of armies) addUnits(units, army.units);
   return {
-    divisions: armies.reduce((sum, army) => sum + army.divisions, 0),
+    divisions: totalUnits(units),
+    units,
     readyAt: Math.max(...armies.map((army) => army.readyAt ?? 0))
   };
 }
@@ -536,16 +582,46 @@ function executeAction(toId) {
 function handleRecruit() {
   if (!game || game.status !== 'playing' || !selectedId) return;
   const feature = world.featuresById.get(selectedId);
-  const result = recruitDivision(world, game, selectedId, world.balance);
+  const templateId = document.getElementById('division-template')?.value || 'infantry';
+  const template = world.balance.divisions?.templates?.[templateId];
+  const result = recruitDivision(world, game, selectedId, templateId, world.balance);
   if (!result.ok) {
     hud.showToast(result.reason ?? 'Не удалось создать дивизию.', 'danger');
     return;
   }
 
-  addLog(game, `Создана дивизия: ${feature?.name ?? selectedId} (${result.divisions}).`, 'recruit');
+  addLog(
+    game,
+    `Создана дивизия: ${template?.name ?? templateId} · ${feature?.name ?? selectedId} (${result.divisions}).`,
+    'recruit'
+  );
   refreshUI();
   autosave();
-  hud.showToast(`Дивизия создана: ${feature?.name ?? '—'}.`, 'success', 1800);
+  hud.showToast(`Дивизия создана: ${template?.name ?? '—'} · ${feature?.name ?? '—'}.`, 'success', 2000);
+}
+
+function handleBuild(type) {
+  if (!game || game.status !== 'playing' || !selectedId) return;
+  const feature = world.featuresById.get(selectedId);
+  const config = world.balance.buildings?.types?.[type];
+  const result = buildStructure(world, game, selectedId, type, world.balance);
+  if (!result.ok) {
+    hud.showToast(result.reason ?? 'Не удалось начать строительство.', 'danger');
+    return;
+  }
+
+  addLog(
+    game,
+    `Начато строительство: ${config?.name ?? type} · ${feature?.name ?? selectedId} (${result.months} мес.).`,
+    'build'
+  );
+  refreshUI();
+  autosave();
+  hud.showToast(
+    `Строится: ${config?.name ?? type} · ${result.months} мес.`,
+    'success',
+    2600
+  );
 }
 
 function handleGameEnd() {

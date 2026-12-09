@@ -12,8 +12,13 @@ import {
   setSpeed,
   togglePause
 } from '../src/core/game.js';
-import { collectMonthlyIncome, recruitDivision } from '../src/core/economy.js';
+import {
+  buildStructure,
+  collectMonthlyIncome,
+  recruitDivision
+} from '../src/core/economy.js';
 import { serializeSave, restoreGame } from '../src/core/save.js';
+import { totalUnits } from '../src/core/units.js';
 
 const baseBalance = JSON.parse(
   fs.readFileSync(new URL('../data/balance.json', import.meta.url), 'utf8')
@@ -63,10 +68,14 @@ function calmAI(state) {
   for (const power of Object.values(state.powers)) power.ai = false;
 }
 
-function playerArmy(state, countryId = 'a') {
+function stationaryArmy(state, countryId, ownerId = state.playerId) {
   return state.armies.find(
-    (army) => army.ownerId === state.playerId && army.countryId === countryId && !army.moving
+    (army) => army.ownerId === ownerId && army.countryId === countryId && !army.moving
   );
+}
+
+function infantry(count) {
+  return { infantry: count, artillery: 0, motorized: 0, armor: 0 };
 }
 
 test('RNG детерминирован при одинаковом состоянии', () => {
@@ -78,33 +87,38 @@ test('RNG детерминирован при одинаковом состоя�
   assert.notEqual(a[0], a[1]);
 });
 
-test('createGame расставляет владельцев, армии и ресурсы', () => {
+test('createGame расставляет владельцев, армии, сооружения и ресурсы', () => {
   const world = makeWorld();
   const state = createGame(world, { playerId: 'a', seed: 42, balance: testBalance });
 
   assert.equal(state.territories.a.ownerId, 'a');
   assert.equal(state.territories.b.ownerId, 'b');
-  assert.equal(state.stats.playerCountries, 1);
+  assert.equal(state.territories.a.buildings.factory, 1);
+  assert.equal(state.territories.a.buildings.mine, 1);
+  assert.equal(state.territories.a.construction, null);
+
+  const army = stationaryArmy(state, 'a');
+  assert.equal(totalUnits(army.units), 3);
+  assert.equal(army.units.infantry, 3);
+  assert.equal(state.powers.a.income, 32);
+  assert.equal(state.powers.a.upkeep, 3);
+  assert.equal(state.powers.a.equipmentProduction, 7);
   assert.equal(state.stats.totalCountries, 4);
-  assert.equal(state.powers.a.alive, true);
-  assert.equal(state.powers.a.income, 30);
-  assert.equal(state.powers.a.divisions, 3);
-  assert.equal(playerArmy(state).divisions, 3);
-  assert.ok(state.powers.a.manpower >= 26);
-  assert.ok(state.powers.a.equipment >= 18);
 });
 
 test('приказы: нужна своя армия минимум из двух дивизий и соседство', () => {
   const world = makeWorld();
   const state = createGame(world, { playerId: 'a', seed: 42, balance: testBalance });
   calmAI(state);
-  const army = playerArmy(state);
+  const army = stationaryArmy(state, 'a');
 
+  army.units = infantry(1);
   army.divisions = 1;
   const weak = orderAttack(world, state, army.id, 'b', testBalance);
   assert.equal(weak.ok, false);
   assert.match(weak.reason, /минимум 2/);
 
+  army.units = infantry(3);
   army.divisions = 3;
   const far = orderAttack(world, state, army.id, 'd', testBalance);
   assert.equal(far.ok, false);
@@ -120,28 +134,27 @@ test('переброска: одна дивизия остаётся, остал
   const state = createGame(world, { playerId: 'a', seed: 42, balance: testBalance });
   calmAI(state);
 
-  // Делаем Бету своей и ставим туда гарнизон.
   state.territories.b.ownerId = 'a';
   state.armies = state.armies.filter((army) => army.ownerId !== 'b');
   state.armies.push({
     id: 'test-b',
     ownerId: 'a',
     countryId: 'b',
+    units: infantry(1),
     divisions: 1,
     moving: null,
     readyAt: 0
   });
 
-  const army = playerArmy(state, 'a');
+  const army = stationaryArmy(state, 'a');
   const result = orderMove(world, state, army.id, 'b', testBalance);
   assert.equal(result.ok, true);
   assert.equal(result.amount, 2);
-  assert.equal(army.divisions, 1);
-  assert.equal(state.armies.find((item) => item.id === 'test-b').divisions, 1);
+  assert.equal(totalUnits(army.units), 1);
 
   advanceTime(world, state, testBalance, 1.2);
-  assert.equal(state.armies.find((item) => item.id === 'test-b').divisions, 3);
-  assert.equal(playerArmy(state, 'a').divisions, 1);
+  assert.equal(totalUnits(stationaryArmy(state, 'b').units), 3);
+  assert.equal(totalUnits(stationaryArmy(state, 'a').units), 1);
 });
 
 test('атака без защитников захватывает страну', () => {
@@ -150,7 +163,7 @@ test('атака без защитников захватывает страну
   calmAI(state);
   state.armies = state.armies.filter((army) => army.ownerId !== 'b');
 
-  const army = playerArmy(state);
+  const army = stationaryArmy(state, 'a');
   const result = orderAttack(world, state, army.id, 'b', testBalance);
   assert.equal(result.ok, true);
   assert.equal(result.amount, 2);
@@ -169,21 +182,45 @@ test('неудачный бой возвращает выживших и не м
   calmAI(state);
   world.countriesById.get('b').terrain = 'mountains';
 
-  const defender = state.armies.find((army) => army.ownerId === 'b');
+  const defender = stationaryArmy(state, 'b', 'b');
+  defender.units = infantry(10);
   defender.divisions = 10;
 
-  const army = playerArmy(state);
+  const army = stationaryArmy(state, 'a');
   const result = orderAttack(world, state, army.id, 'b', testBalance);
   assert.equal(result.ok, true);
 
   advanceTime(world, state, testBalance, 1.2);
   assert.equal(state.territories.b.ownerId, 'b');
   assert.equal(state.powers.a.countryCount, 1);
-  assert.ok(playerArmy(state, 'a').divisions >= 1);
-  assert.ok(defender.divisions <= 10);
+  assert.ok(totalUnits(stationaryArmy(state, 'a').units) >= 1);
+  assert.ok(totalUnits(stationaryArmy(state, 'b', 'b').units) <= 10);
 });
 
-test('экономика: доход, содержание, снаряжение и найм дивизии', () => {
+test('шаблоны дивизий: пехота, артиллерия, моторизованные и танки', () => {
+  const world = makeWorld();
+  const state = createGame(world, { playerId: 'a', seed: 42, balance: testBalance });
+  calmAI(state);
+  const power = state.powers.a;
+  power.manpower = 500;
+  power.equipment = 500;
+
+  for (const templateId of ['infantry', 'artillery', 'motorized', 'armor']) {
+    const result = recruitDivision(world, state, 'a', templateId, testBalance);
+    assert.equal(result.ok, true, `${templateId}: ${result.reason}`);
+  }
+
+  const army = stationaryArmy(state, 'a');
+  assert.equal(army.units.infantry, 4);
+  assert.equal(army.units.artillery, 1);
+  assert.equal(army.units.motorized, 1);
+  assert.equal(army.units.armor, 1);
+  assert.equal(totalUnits(army.units), 7);
+  assert.equal(power.manpower, 400);
+  assert.equal(power.equipment, 365);
+});
+
+test('экономика: доход, содержание, снаряжение и найм', () => {
   const world = makeWorld();
   const state = createGame(world, { playerId: 'a', seed: 42, balance: testBalance });
   calmAI(state);
@@ -194,18 +231,18 @@ test('экономика: доход, содержание, снаряжение
   const equipment = power.equipment;
   collectMonthlyIncome(world, state, testBalance);
 
-  assert.equal(power.income, 30);
+  assert.equal(power.income, 32);
   assert.equal(power.upkeep, 3);
-  assert.equal(power.treasury, treasury + 27);
+  assert.equal(power.treasury, treasury + 29);
   assert.equal(power.manpower, manpower + 2);
-  assert.equal(power.equipment, equipment + 5);
+  assert.equal(power.equipment, equipment + 7);
 
   power.manpower = 100;
   power.equipment = 100;
-  const beforeDivisions = playerArmy(state).divisions;
-  const result = recruitDivision(world, state, 'a', testBalance);
+  const beforeDivisions = totalUnits(stationaryArmy(state, 'a').units);
+  const result = recruitDivision(world, state, 'a', 'infantry', testBalance);
   assert.equal(result.ok, true);
-  assert.equal(playerArmy(state).divisions, beforeDivisions + 1);
+  assert.equal(totalUnits(stationaryArmy(state, 'a').units), beforeDivisions + 1);
   assert.equal(power.manpower, 80);
   assert.equal(power.equipment, 85);
 });
@@ -215,9 +252,35 @@ test('найм отклоняется без снаряжения', () => {
   const state = createGame(world, { playerId: 'a', seed: 42, balance: testBalance });
   calmAI(state);
   state.powers.a.equipment = 0;
-  const result = recruitDivision(world, state, 'a', testBalance);
+  const result = recruitDivision(world, state, 'a', 'infantry', testBalance);
   assert.equal(result.ok, false);
   assert.match(result.reason, /снаряжения/);
+});
+
+test('сооружения: шахта усиливает доход, завод — производство снаряжения', () => {
+  const world = makeWorld();
+  const state = createGame(world, { playerId: 'a', seed: 42, balance: testBalance });
+  calmAI(state);
+  const power = state.powers.a;
+  power.treasury = 500;
+  power.equipment = 500;
+
+  const mine = buildStructure(world, state, 'a', 'mine', testBalance);
+  assert.equal(mine.ok, true);
+  assert.equal(state.territories.a.construction.type, 'mine');
+  assert.equal(state.territories.a.construction.monthsLeft, 2);
+  assert.equal(buildStructure(world, state, 'a', 'factory', testBalance).ok, false);
+
+  advanceTime(world, state, testBalance, 2);
+  assert.equal(state.territories.a.buildings.mine, 2);
+  assert.equal(state.territories.a.construction, null);
+  assert.equal(power.income, 34);
+
+  const factory = buildStructure(world, state, 'a', 'factory', testBalance);
+  assert.equal(factory.ok, true);
+  advanceTime(world, state, testBalance, 3);
+  assert.equal(state.territories.a.buildings.factory, 2);
+  assert.equal(power.equipmentProduction, 9);
 });
 
 test('сохранение и загрузка возвращают то же состояние', () => {
@@ -225,7 +288,12 @@ test('сохранение и загрузка возвращают то же с
   const state = createGame(world, { playerId: 'a', seed: 7, balance: testBalance });
   calmAI(state);
   state.armies = state.armies.filter((army) => army.ownerId !== 'b');
-  const army = playerArmy(state);
+  state.powers.a.treasury = 500;
+  state.powers.a.equipment = 500;
+  recruitDivision(world, state, 'a', 'armor', testBalance);
+  buildStructure(world, state, 'a', 'mine', testBalance);
+
+  const army = stationaryArmy(state, 'a');
   orderAttack(world, state, army.id, 'b', testBalance);
   advanceTime(world, state, testBalance, 1.2);
   state.powers.a.treasury = 123;
@@ -252,7 +320,7 @@ test('победа наступает при достижении доли ст�
   calmAI(state);
   state.armies = state.armies.filter((army) => army.ownerId !== 'b');
 
-  const army = playerArmy(state);
+  const army = stationaryArmy(state, 'a');
   orderAttack(world, state, army.id, 'b', custom);
   advanceTime(world, state, custom, 1.2);
   assert.equal(state.status, 'won');

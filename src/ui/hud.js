@@ -1,6 +1,7 @@
 // Игровой HUD: ресурсы державы, досье страны, приказы, время, журнал и итог.
 
 import { formatCount, formatPopulation } from '../util/format.js';
+import { describeUnits } from '../core/units.js';
 
 const TERRAIN_RU = {
   plains: 'Равнины',
@@ -58,8 +59,23 @@ export class Hud {
     this.hintEl = document.getElementById('province-hint');
     this.recruitButton = document.getElementById('action-recruit');
     this.recruitCostEl = document.getElementById('recruit-cost');
+    this.templateSelect = document.getElementById('division-template');
+    this.templateStatsEl = document.getElementById('template-stats');
     this.moveButton = document.getElementById('action-move');
     this.attackButton = document.getElementById('action-attack');
+
+    this.buildingSlotsEl = document.getElementById('building-slots');
+    this.constructionStatusEl = document.getElementById('construction-status');
+    this.buildingCounts = {
+      factory: document.getElementById('building-factory'),
+      mine: document.getElementById('building-mine'),
+      power: document.getElementById('building-power')
+    };
+    this.buildButtons = {
+      factory: document.getElementById('build-factory'),
+      mine: document.getElementById('build-mine'),
+      power: document.getElementById('build-power')
+    };
 
     this.logList = document.getElementById('log-list');
     this.tooltip = document.getElementById('map-tooltip');
@@ -88,9 +104,17 @@ export class Hud {
 
   setWorld(world) {
     this.world = world;
-    if (this.recruitCostEl && world?.balance?.economy) {
-      const { divisionManpower, divisionEquipment } = world.balance.economy;
-      this.recruitCostEl.textContent = `${divisionManpower} людей · ${divisionEquipment} снаряжения`;
+    const templates = world?.balance?.divisions?.templates ?? {};
+    if (this.templateSelect) {
+      const current = this.templateSelect.value;
+      this.templateSelect.replaceChildren();
+      for (const [id, template] of Object.entries(templates)) {
+        const option = document.createElement('option');
+        option.value = id;
+        option.textContent = `${template.name} — ${template.manpower} людей · ${template.equipment} снар.`;
+        this.templateSelect.append(option);
+      }
+      if (templates[current]) this.templateSelect.value = current;
     }
   }
 
@@ -130,7 +154,10 @@ export class Hud {
       this.incomeEl.classList.toggle('is-negative', net < 0);
     }
     if (this.manpowerEl) this.manpowerEl.textContent = formatCount(Math.round(power.manpower));
-    if (this.equipmentEl) this.equipmentEl.textContent = formatCount(Math.round(power.equipment));
+    if (this.equipmentEl) {
+      this.equipmentEl.textContent = formatCount(Math.round(power.equipment));
+      this.equipmentEl.title = `Производство: +${Math.round(power.equipmentProduction ?? 0)} в месяц`;
+    }
     if (this.turnEl) this.turnEl.textContent = formatGameTime(state.time, this.world?.balance);
 
     if (this.countriesEl) this.countriesEl.textContent = formatCount(power.countryCount);
@@ -169,6 +196,19 @@ export class Hud {
       if (this.incomeElPanel) this.incomeElPanel.textContent = '—';
       if (this.terrainEl) this.terrainEl.textContent = '—';
       if (this.populationEl) this.populationEl.textContent = '—';
+      if (this.templateStatsEl) this.templateStatsEl.textContent = '—';
+      if (this.buildingSlotsEl) {
+        const max = this.world?.balance?.buildings?.maxPerCountry ?? 10;
+        this.buildingSlotsEl.textContent = `0/${max}`;
+      }
+      for (const type of ['factory', 'mine', 'power']) {
+        if (this.buildingCounts[type]) this.buildingCounts[type].textContent = '0';
+        if (this.buildButtons[type]) {
+          this.buildButtons[type].disabled = true;
+          this.buildButtons[type].title = '';
+        }
+      }
+      if (this.constructionStatusEl) this.constructionStatusEl.hidden = true;
       this.setActions({ enabled: false });
       if (this.hintEl) {
         this.hintEl.textContent = 'Выберите свою страну, чтобы создавать дивизии и наступать.';
@@ -182,6 +222,21 @@ export class Hud {
     const isPlayer = state?.playerId === dynamic.ownerId;
     const isPlaying = state?.status === 'playing';
     const economy = this.world.balance.economy;
+    const templates = this.world.balance.divisions?.templates ?? {};
+    const templateId = this.templateSelect?.value || 'infantry';
+    const template = templates[templateId] ?? templates.infantry ?? {
+      name: 'Пехотная',
+      manpower: 20,
+      equipment: 15,
+      attack: 1,
+      defense: 1,
+      speed: 1,
+      upkeep: 1
+    };
+    const buildings = dynamic.buildings ?? { factory: 0, mine: 0, power: 0 };
+    const buildingTypes = this.world.balance.buildings?.types ?? {};
+    const maxBuildings = this.world.balance.buildings?.maxPerCountry ?? 10;
+    const totalBuildings = (buildings.factory ?? 0) + (buildings.mine ?? 0) + (buildings.power ?? 0);
 
     this.panel.classList.add('has-selection');
     if (this.ownerEl) this.ownerEl.textContent = owner ? owner.name : 'Неизвестно';
@@ -201,6 +256,7 @@ export class Hud {
       if (feature.capitalName) parts.push(`Столица: ${feature.capitalName}`);
       parts.push(TERRAIN_RU[feature.terrain] ?? feature.terrain);
       parts.push(isPlayer ? 'ваша страна' : 'владение противника');
+      if (army?.units && army.divisions > 0) parts.push(describeUnits(army.units, this.world.balance));
       if (movingDivisionsFrom > 0) parts.push(`в пути: ${movingDivisionsFrom} див.`);
       if (movingTo.length > 0) {
         const incoming = movingTo.reduce((sum, item) => sum + item.divisions, 0);
@@ -213,9 +269,23 @@ export class Hud {
     if (this.divisionsEl) {
       this.divisionsEl.textContent = `${divisions} ${plural(divisions, 'дивизия', 'дивизии', 'дивизий')}`;
     }
-    if (this.incomeElPanel) this.incomeElPanel.textContent = `+${formatCount(feature.income ?? 0)}`;
+    const countryIncome =
+      (feature.income ?? 0) +
+      (buildings.mine ?? 0) * (buildingTypes.mine?.incomePerMonth ?? 0) +
+      (buildings.power ?? 0) * (buildingTypes.power?.incomePerMonth ?? 0);
+    if (this.incomeElPanel) this.incomeElPanel.textContent = `+${formatCount(countryIncome)}`;
     if (this.terrainEl) this.terrainEl.textContent = TERRAIN_RU[feature.terrain] ?? feature.terrain;
     if (this.populationEl) this.populationEl.textContent = formatPopulation(feature.population);
+
+    if (this.templateStatsEl) {
+      this.templateStatsEl.textContent =
+        `${template.name}: атака ×${template.attack} · защита ×${template.defense} · ` +
+        `скорость ×${template.speed} · содержание ${template.upkeep}/мес`;
+    }
+    if (this.recruitCostEl) {
+      this.recruitCostEl.textContent =
+        `${template.manpower} людей · ${template.equipment} снаряжения`;
+    }
 
     const ownNeighbors = [...feature.neighbors, ...feature.seaNeighbors].filter(
       (id) => state?.territories?.[id]?.ownerId === state?.playerId
@@ -231,10 +301,10 @@ export class Hud {
         ? 'Создавать дивизии можно только в своей стране.'
         : !playerPower
           ? 'Нет данных о державе.'
-          : playerPower.manpower < economy.divisionManpower
-            ? `Не хватает людей: нужно ${economy.divisionManpower}.`
-            : playerPower.equipment < economy.divisionEquipment
-              ? `Не хватает снаряжения: нужно ${economy.divisionEquipment}.`
+          : playerPower.manpower < template.manpower
+            ? `Не хватает людей: нужно ${template.manpower}.`
+            : playerPower.equipment < template.equipment
+              ? `Не хватает снаряжения: нужно ${template.equipment}.`
               : divisions >= economy.maxDivisionsPerCountry
                 ? `В стране уже ${economy.maxDivisionsPerCountry} дивизий — предел.`
                 : '';
@@ -275,9 +345,54 @@ export class Hud {
       actionMode
     });
 
-    if (this.recruitButton) this.recruitButton.title = recruitReason || 'Создать одну дивизию';
+    if (this.recruitButton) this.recruitButton.title = recruitReason || `Создать дивизию: ${template.name}`;
     if (this.moveButton) this.moveButton.title = moveReason || 'Перебросить дивизии в соседнюю свою страну';
     if (this.attackButton) this.attackButton.title = attackReason || 'Атаковать соседнюю вражескую страну';
+
+    if (this.buildingSlotsEl) {
+      this.buildingSlotsEl.textContent = `${totalBuildings}/${maxBuildings}`;
+    }
+    for (const type of ['factory', 'mine', 'power']) {
+      if (this.buildingCounts[type]) {
+        this.buildingCounts[type].textContent = String(buildings[type] ?? 0);
+      }
+      const button = this.buildButtons[type];
+      if (!button) continue;
+      const config = buildingTypes[type];
+      if (!config) {
+        button.disabled = true;
+        continue;
+      }
+      let reason = '';
+      if (!isPlaying) reason = 'Кампания завершена.';
+      else if (!isPlayer) reason = 'Строить можно только в своей стране.';
+      else if (dynamic.construction) reason = 'В стране уже идёт строительство.';
+      else if (totalBuildings >= maxBuildings) reason = `Достигнут предел: ${maxBuildings} сооружений.`;
+      else if (!playerPower) reason = 'Нет данных о державе.';
+      else if (playerPower.treasury < (config.treasury ?? 0)) {
+        reason = `Не хватает казны: нужно ${config.treasury}.`;
+      } else if (playerPower.equipment < (config.equipment ?? 0)) {
+        reason = `Не хватает снаряжения: нужно ${config.equipment}.`;
+      }
+
+      button.disabled = Boolean(reason);
+      button.textContent = String(config.treasury ?? 0);
+      button.title = reason || `Построить: ${config.name} · ${config.treasury} казны` +
+        (config.equipment ? ` · ${config.equipment} снаряжения` : '') +
+        ` · ${config.months} мес.`;
+    }
+
+    if (this.constructionStatusEl) {
+      const construction = dynamic.construction;
+      if (construction && buildingTypes[construction.type]) {
+        this.constructionStatusEl.hidden = false;
+        this.constructionStatusEl.textContent =
+          `Строится: ${buildingTypes[construction.type].name} · ${construction.monthsLeft} мес.`;
+      } else {
+        this.constructionStatusEl.hidden = true;
+        this.constructionStatusEl.textContent = '';
+      }
+    }
 
     if (this.hintEl) {
       if (actionMode) {
@@ -363,7 +478,22 @@ export class Hud {
     );
     const lines = [feature.name];
     if (owner && owner.name !== feature.name) lines.push(owner.name);
-    if (army) lines.push(`${army.divisions} ${plural(army.divisions, 'дивизия', 'дивизии', 'дивизий')}`);
+    if (army) {
+      lines.push(`${army.divisions} ${plural(army.divisions, 'дивизия', 'дивизии', 'дивизий')}`);
+      if (army.units) lines.push(describeUnits(army.units, this.world?.balance));
+    }
+    const buildings = territory?.buildings;
+    if (buildings) {
+      const parts = [];
+      if (buildings.factory) parts.push(`заводы: ${buildings.factory}`);
+      if (buildings.mine) parts.push(`шахты: ${buildings.mine}`);
+      if (buildings.power) parts.push(`электростанции: ${buildings.power}`);
+      if (parts.length > 0) lines.push(parts.join(' · '));
+    }
+    if (territory?.construction) {
+      const name = this.world?.balance?.buildings?.types?.[territory.construction.type]?.name ?? 'сооружение';
+      lines.push(`строится: ${name}`);
+    }
     const text = lines.join('\n');
 
     if (text !== this.tooltipText) {

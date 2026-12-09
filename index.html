@@ -98,6 +98,10 @@
         </dl>
 
         <div class="province-actions">
+          <div class="template-picker">
+            <label for="division-template">Шаблон дивизии</label>
+            <select id="division-template" class="template-select"></select>
+          </div>
           <button id="action-recruit" class="action-button action-recruit" type="button" disabled>
             Создать дивизию <small id="recruit-cost">—</small>
           </button>
@@ -105,6 +109,34 @@
             <button id="action-move" class="action-button" type="button" disabled>Перебросить</button>
             <button id="action-attack" class="action-button action-attack" type="button" disabled>Атаковать</button>
           </div>
+        </div>
+
+        <div class="buildings-panel">
+          <div class="buildings-head">
+            <span class="eyebrow">Сооружения</span>
+            <span id="building-slots" class="building-slots">0/10</span>
+          </div>
+          <div class="building-list">
+            <div class="building-row">
+              <span class="building-name">Заводы</span>
+              <b id="building-factory">0</b>
+              <span class="building-effect">+2 снаряж.</span>
+              <button id="build-factory" class="building-button" type="button" title="Построить завод">40</button>
+            </div>
+            <div class="building-row">
+              <span class="building-name">Шахты</span>
+              <b id="building-mine">0</b>
+              <span class="building-effect">+2 дохода</span>
+              <button id="build-mine" class="building-button" type="button" title="Построить шахту">25</button>
+            </div>
+            <div class="building-row">
+              <span class="building-name">Электростанции</span>
+              <b id="building-power">0</b>
+              <span class="building-effect">+1 дох. · +2 снаряж.</span>
+              <button id="build-power" class="building-button" type="button" title="Построить электростанцию">70</button>
+            </div>
+          </div>
+          <p id="construction-status" class="construction-status" hidden></p>
         </div>
 
         <p id="province-hint" class="province-hint">Выберите свою страну, чтобы создавать дивизии и наступать.</p>
@@ -136,6 +168,12 @@
 
     <div id="map-tooltip" class="map-tooltip" role="tooltip" hidden></div>
     <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+    <div id="update-banner" class="update-banner" hidden>
+      <span id="update-text">Доступно обновление</span>
+      <button id="update-install" class="button button-primary" type="button">Перезапустить</button>
+      <button id="update-dismiss" class="icon-button" type="button" aria-label="Скрыть уведомление">×</button>
+    </div>
 
     <div id="start-screen" class="overlay start-screen" hidden>
       <div class="start-shell">

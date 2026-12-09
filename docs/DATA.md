@@ -164,7 +164,7 @@ FeatureCollection стран, упрощённый до 30%. Каждый featur
 
 ```json
 {
-  "version": 3,
+  "version": 4,
   "startYear": 2026,
   "victoryShare": 0.25,
   "aiVictoryShare": 0.55,
@@ -198,6 +198,30 @@ FeatureCollection стран, упрощённый до 30%. Каждый featur
     "cooldownMonths": 0.5,
     "minAttackDivisions": 2
   },
+  "divisions": {
+    "templates": {
+      "infantry": { "name": "Пехотная", "manpower": 20, "equipment": 15, "attack": 1, "defense": 1, "speed": 1, "upkeep": 1 },
+      "artillery": { "name": "Артиллерийская", "manpower": 25, "equipment": 35, "attack": 1.45, "defense": 0.85, "speed": 0.8, "upkeep": 2 },
+      "motorized": { "name": "Моторизованная", "manpower": 25, "equipment": 30, "attack": 1.15, "defense": 0.95, "speed": 1.4, "upkeep": 2 },
+      "armor": { "name": "Танковая", "manpower": 30, "equipment": 55, "attack": 1.7, "defense": 1.2, "speed": 1.2, "upkeep": 3 }
+    }
+  },
+  "buildings": {
+    "maxPerCountry": 10,
+    "starting": {
+      "factoryPerIncome": 20,
+      "minePerIncome": 25,
+      "powerIncomeThreshold": 60,
+      "maxFactory": 4,
+      "maxMine": 3,
+      "maxPower": 1
+    },
+    "types": {
+      "factory": { "name": "Завод", "treasury": 40, "equipment": 10, "months": 3, "incomePerMonth": 0, "equipmentPerMonth": 2 },
+      "mine": { "name": "Шахта", "treasury": 25, "equipment": 0, "months": 2, "incomePerMonth": 2, "equipmentPerMonth": 0 },
+      "power": { "name": "Электростанция", "treasury": 70, "equipment": 20, "months": 4, "incomePerMonth": 1, "equipmentPerMonth": 2 }
+    }
+  },
   "combat": {
     "attackPower": 4,
     "defensePower": 5,
@@ -222,8 +246,10 @@ FeatureCollection стран, упрощённый до 30%. Каждый featur
 | `aiVictoryShare` | Доля, после которой лидер ИИ побеждает |
 | `time.monthsPerSecond` | Месяцев за реальную секунду на скорости 1× |
 | `time.speeds` | Доступные скорости; 0 — пауза |
-| `divisionManpower`, `divisionEquipment` | Цена создания дивизии |
-| `divisionUpkeep` | Содержание дивизии в месяц |
+| `divisions.templates` | Шаблоны дивизий: цена, атака, защита, скорость, содержание |
+| `buildings.types` | Заводы, шахты и электростанции: цена, время, эффект |
+| `buildings.maxPerCountry` | Предел сооружений в стране |
+| `buildings.starting` | Стартовые сооружения по доходу |
 | `maxDivisionsPerCountry` | Предел гарнизона |
 | `startingTreasury` + `startingTreasuryPerIncome` | Стартовая казна |
 | `startingManpowerBase` + `startingManpowerPerMillion` | Стартовые людские ресурсы |
@@ -241,11 +267,11 @@ FeatureCollection стран, упрощённый до 30%. Каждый featur
 
 ## 8. Сохранение (M1)
 
-Ключ localStorage: `iron-atlas-save-v3`. Версия схемы: `3`.
+Ключ localStorage: `iron-atlas-save-v4`. Версия схемы: `4`.
 
 ```json
 {
-  "version": 3,
+  "version": 4,
   "seed": 184467,
   "rngState": 91234,
   "time": 12.4,
@@ -263,15 +289,23 @@ FeatureCollection стран, упрощённый до 30%. Каждый featur
     }
   },
   "territories": {
-    "de": "de",
-    "at": "de"
+    "de": {
+      "ownerId": "de",
+      "buildings": { "factory": 1, "mine": 1, "power": 0 },
+      "construction": null
+    },
+    "at": {
+      "ownerId": "de",
+      "buildings": { "factory": 0, "mine": 1, "power": 0 },
+      "construction": { "type": "mine", "monthsLeft": 1, "totalMonths": 2 }
+    }
   },
   "armies": [
     {
       "id": "army-1",
       "ownerId": "de",
       "countryId": "de",
-      "divisions": 3,
+      "units": { "infantry": 3, "artillery": 0, "motorized": 0, "armor": 0 },
       "moving": null,
       "readyAt": 0
     }
@@ -285,7 +319,7 @@ FeatureCollection стран, упрощённый до 30%. Каждый featur
 - `seed` и `rngState` обеспечивают продолжение детерминированной последовательности.
 - `time` — игровое время в месяцах от января 2026; `monthAccumulator` — дробная часть до следующего начисления.
 - `status`: `playing`, `won` или `lost`.
-- `territories` хранит владельца каждой страны, `armies` — гарнизоны и армии в пути.
+- `territories` хранит владельца, сооружения и текущую стройку каждой страны; `armies` — состав дивизий по шаблонам и армии в пути.
 - Загружается только сохранение с текущей `version`; чужая версия игнорируется.
 - При загрузке время ставится на паузу.
 - Автосохранение — после приказов, смены скорости и периодически во время игры.

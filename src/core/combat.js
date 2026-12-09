@@ -6,10 +6,16 @@
 
 import { nextRandom } from './rng.js';
 
-export function resolveBattle(state, attackerDivisions, defenderDivisions, { terrain = 1, sea = false, balance }) {
+export function resolveBattle(state, attackerDivisions, defenderDivisions, {
+  terrain = 1,
+  sea = false,
+  balance,
+  attackerQuality = 1,
+  defenderQuality = 1
+}) {
   const attackMultiplier = sea ? 1 - balance.combat.seaAttackPenalty : 1;
-  const attackPower = balance.combat.attackPower * attackMultiplier;
-  const defensePower = balance.combat.defensePower * terrain;
+  const attackPower = balance.combat.attackPower * attackMultiplier * attackerQuality;
+  const defensePower = balance.combat.defensePower * terrain * defenderQuality;
 
   let attackers = Math.max(0, Math.floor(attackerDivisions));
   let defenders = Math.max(0, Math.floor(defenderDivisions));
