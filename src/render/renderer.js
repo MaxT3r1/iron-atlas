@@ -16,6 +16,8 @@ export class Renderer {
     this.features = world.features;
     this.featureById = new Map(this.features.map((feature) => [feature.id, feature]));
     this.cities = world.cities ?? [];
+    this.cityLights = buildCityLights(this.cities);
+    this.glowSprite = createGlowSprite();
     this.state = {
       hoverId: null,
       selectedId: null,
@@ -178,41 +180,51 @@ export class Renderer {
     return this.world.countriesById.get(dynamic.ownerId) ?? feature.country;
   }
 
-  // Жёлтые точки крупных городов. Размер зависит от населения и зума,
-  // но остаётся экранным, чтобы точки не превращались в кляксы.
+  // Ночные огни городов: не одна точка, а скопление жёлтых огоньков
+  // с мягким свечением. Крупные города светятся ярче и шире.
   drawCities() {
-    if (this.cities.length === 0) return;
+    if (this.cityLights.length === 0) return;
     const { ctx, camera } = this;
     const dpr = this.pixelRatio;
-    const zoomScale = Math.min(1.9, Math.max(0.9, camera.zoom / Math.max(0.0001, camera.initialFitZoom)));
+    const zoomScale = Math.min(4, Math.max(0.9, camera.zoom / Math.max(0.0001, camera.initialFitZoom)));
+
+    const visible = [];
+    for (const city of this.cityLights) {
+      const point = camera.worldToScreen(city.worldX, city.worldY);
+      if (point.x < -40 || point.y < -40 || point.x > camera.width + 40 || point.y > camera.height + 40) {
+        continue;
+      }
+      visible.push({ city, point });
+    }
 
     ctx.save();
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-    for (const city of this.cities) {
-      const point = camera.worldToScreen(city.worldX, city.worldY);
-      if (point.x < -8 || point.y < -8 || point.x > camera.width + 8 || point.y > camera.height + 8) {
-        continue;
-      }
-
-      const base = city.population >= 10_000_000
-        ? 3.2
-        : city.population >= 5_000_000
-          ? 2.8
-          : city.population >= 1_000_000
-            ? 2.3
-            : 1.7;
-      const radius = base * zoomScale;
-
-      ctx.beginPath();
-      ctx.arc(point.x, point.y, radius, 0, Math.PI * 2);
-      ctx.fillStyle = '#ffd166';
-      ctx.fill();
-      ctx.lineWidth = 0.9;
-      ctx.strokeStyle = 'rgba(6, 13, 22, 0.9)';
-      ctx.stroke();
+    // Сначала тёплое свечение — аддитивно, как засветка на снимке.
+    ctx.globalCompositeOperation = 'lighter';
+    for (const { city, point } of visible) {
+      const glow = city.spread * 2.8 * zoomScale;
+      if (glow <= 1) continue;
+      ctx.globalAlpha = city.glowAlpha;
+      ctx.drawImage(this.glowSprite, point.x - glow / 2, point.y - glow / 2, glow, glow);
     }
 
+    // Затем сами огоньки — обычным смешиванием, чтобы оставались жёлтыми.
+    ctx.globalCompositeOperation = 'source-over';
+    for (const { city, point } of visible) {
+      for (const light of city.lights) {
+        const x = point.x + light.dx * zoomScale;
+        const y = point.y + light.dy * zoomScale;
+        const radius = light.radius * Math.min(2.2, zoomScale);
+        ctx.globalAlpha = light.alpha;
+        ctx.fillStyle = light.color;
+        ctx.beginPath();
+        ctx.arc(x, y, radius, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    ctx.globalAlpha = 1;
     ctx.restore();
   }
 
@@ -380,4 +392,87 @@ export class Renderer {
     ctx.strokeStyle = CONFIG.colors.equator;
     ctx.stroke();
   }
+}
+
+const CITY_COLORS = ['#ffe08a', '#ffd166', '#ffc04d', '#ffb347', '#ff9f1c'];
+
+function buildCityLights(cities) {
+  return cities.map((city) => {
+    const random = mulberry32(hashSeed(city.id));
+    const millions = Math.max(0.001, (city.population || 0) / 1_000_000);
+    const spread = 0.9 + Math.min(6.5, Math.sqrt(millions) * 1.5);
+    const count = Math.max(4, Math.min(60, Math.round(5 + Math.sqrt(millions) * 10)));
+    const lights = [];
+
+    for (let index = 0; index < count; index += 1) {
+      const angle = random() * Math.PI * 2;
+      const outskirts = millions >= 1 && index >= count * 0.72;
+      const distance = spread * (outskirts
+        ? 0.75 + random() * 0.75
+        : Math.sqrt(random()) * 0.75);
+      lights.push({
+        dx: Math.cos(angle) * distance,
+        dy: Math.sin(angle) * distance * 0.85,
+        radius: 0.4 + random() * 0.6 + (millions >= 5 ? 0.15 : 0),
+        alpha: 0.45 + random() * 0.5,
+        color: CITY_COLORS[Math.floor(random() * CITY_COLORS.length)]
+      });
+    }
+
+    if (millions >= 2) {
+      const coreCount = Math.min(12, Math.round(3 + Math.sqrt(millions) * 3));
+      for (let index = 0; index < coreCount; index += 1) {
+        const angle = random() * Math.PI * 2;
+        const distance = spread * Math.sqrt(random()) * 0.35;
+        lights.push({
+          dx: Math.cos(angle) * distance,
+          dy: Math.sin(angle) * distance * 0.85,
+          radius: 0.8 + random() * 0.8,
+          alpha: 0.85 + random() * 0.15,
+          color: '#fff3c4'
+        });
+      }
+    }
+
+    return {
+      ...city,
+      spread,
+      lights,
+      glowAlpha: Math.min(0.6, 0.3 + millions * 0.015)
+    };
+  });
+}
+
+function createGlowSprite() {
+  const canvas = document.createElement('canvas');
+  canvas.width = 64;
+  canvas.height = 64;
+  const ctx = canvas.getContext('2d');
+  const gradient = ctx.createRadialGradient(32, 32, 0, 32, 32, 32);
+  gradient.addColorStop(0, 'rgba(255, 220, 130, 0.55)');
+  gradient.addColorStop(0.35, 'rgba(255, 190, 90, 0.22)');
+  gradient.addColorStop(1, 'rgba(255, 160, 60, 0)');
+  ctx.fillStyle = gradient;
+  ctx.fillRect(0, 0, 64, 64);
+  return canvas;
+}
+
+function hashSeed(value) {
+  let hash = 2166136261;
+  const text = String(value);
+  for (let index = 0; index < text.length; index += 1) {
+    hash ^= text.charCodeAt(index);
+    hash = Math.imul(hash, 16777619);
+  }
+  return hash >>> 0;
+}
+
+function mulberry32(seed) {
+  let state = seed >>> 0;
+  return function random() {
+    state = (state + 0x6d2b79f5) | 0;
+    let value = Math.imul(state ^ (state >>> 15), 1 | state);
+    value = (value + Math.imul(value ^ (value >>> 7), 61 | value)) ^ value;
+    return ((value ^ (value >>> 14)) >>> 0) / 4294967296;
+  };
 }
