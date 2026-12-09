@@ -15,6 +15,7 @@ export class Renderer {
     this.world = world;
     this.features = world.features;
     this.featureById = new Map(this.features.map((feature) => [feature.id, feature]));
+    this.cities = world.cities ?? [];
     this.state = {
       hoverId: null,
       selectedId: null,
@@ -163,6 +164,8 @@ export class Renderer {
       ctx.stroke(selected.path);
     }
 
+    this.drawCities();
+
     if (this.state.actionMode && selected) {
       this.drawSeaRoutes(selected, targets);
     }
@@ -172,6 +175,45 @@ export class Renderer {
     if (this.state.previewCountryId && !game) {
       // На стартовом экране достаточно подсветки страны, без армий.
     }
+  }
+
+  // Крупные города мира — жёлтые точки поверх карты. Размер зависит от
+  // населения и слегка растёт при приближении, но остаётся экранным, чтобы
+  // точки не превращались в кляксы на больших зумах.
+  drawCities() {
+    if (this.cities.length === 0) return;
+    const { ctx, camera } = this;
+    const dpr = this.pixelRatio;
+    const zoomScale = Math.min(1.9, Math.max(0.9, camera.zoom / Math.max(0.0001, camera.fitZoom)));
+
+    ctx.save();
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    for (const city of this.cities) {
+      const point = camera.worldToScreen(city.worldX, city.worldY);
+      if (point.x < -8 || point.y < -8 || point.x > camera.width + 8 || point.y > camera.height + 8) {
+        continue;
+      }
+
+      const base = city.population >= 10_000_000
+        ? 3.2
+        : city.population >= 5_000_000
+          ? 2.8
+          : city.population >= 1_000_000
+            ? 2.3
+            : 1.7;
+      const radius = base * zoomScale;
+
+      ctx.beginPath();
+      ctx.arc(point.x, point.y, radius, 0, Math.PI * 2);
+      ctx.fillStyle = '#ffd166';
+      ctx.fill();
+      ctx.lineWidth = 0.9;
+      ctx.strokeStyle = 'rgba(6, 13, 22, 0.9)';
+      ctx.stroke();
+    }
+
+    ctx.restore();
   }
 
   ownerOf(feature) {

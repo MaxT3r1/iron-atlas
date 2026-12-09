@@ -4,6 +4,7 @@ export const WORLD_URLS = {
   provincesGeo: new URL('../data/world/provinces.geojson', import.meta.url),
   provinces: new URL('../data/world/provinces.json', import.meta.url),
   countries: new URL('../data/world/countries.json', import.meta.url),
+  cities: new URL('../data/world/cities.json', import.meta.url),
   balance: new URL('../data/balance.json', import.meta.url)
 };
 

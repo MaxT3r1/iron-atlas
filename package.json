@@ -1,6 +1,6 @@
 {
   "name": "iron-atlas",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "private": true,
   "type": "module",
   "description": "IRON ATLAS — turn-based world map strategy in the browser.",
@@ -17,6 +17,7 @@
     "smoke": "electron . --smoke-test",
     "test": "node --test tests/*.test.mjs",
     "build:map": "node tools/build-provinces.mjs",
+    "build:cities": "node tools/build-cities.mjs",
     "dist": "electron-builder --win nsis"
   },
   "devDependencies": {

@@ -122,7 +122,37 @@ node tools/build-provinces.mjs --target=420 --simplify=12% --sea=1.5
 
 `country.playable = false` означает, что страна полностью изолирована и в M1 не может участвовать в кампании. На карте она остаётся.
 
-## 5. `data/world/provinces.geojson`
+## 5. `data/world/cities.json`
+
+Справочник крупных городов для слоя карты. Генерируется `tools/build-cities.mjs` из Natural Earth Populated Places.
+
+```json
+{
+  "id": "city-1159127243",
+  "name": "Vatican City",
+  "nameEn": "Vatican City",
+  "countryIso": "VA",
+  "lon": 12.4534,
+  "lat": 41.9033,
+  "population": 832,
+  "capital": true,
+  "rank": 8
+}
+```
+
+| Поле | Назначение |
+|---|---|
+| `id` | Стабильный `city-<ne_id>` |
+| `name`, `nameEn` | Английское название из Natural Earth (метки пока не выводятся) |
+| `countryIso` | ISO 3166-1 alpha-2 страны или `null` |
+| `lon`, `lat` | Координаты города |
+| `population` | Население из `pop_max` |
+| `capital` | `true`, если это столица страны |
+| `rank` | Картографический ранг Natural Earth |
+
+Критерий отбора: столица страны **или** население от 1 млн. Сейчас **492 города**, из них 200 столиц и 395 миллионников. Антарктические станции исключены. Точки рисуются жёлтым поверх карты; размер зависит от населения и зума.
+
+## 6. `data/world/provinces.geojson`
 
 FeatureCollection только с геометрией. Каждый feature:
 
@@ -136,7 +166,7 @@ FeatureCollection только с геометрией. Каждый feature:
 
 Используется рендерером и хит-тестом. Загрузчик `src/map/loader.js` объединяет геометрию со справочником по `id`, проецирует координаты в Меркатор и строит `Path2D`.
 
-## 6. `data/world/manifest.json`
+## 7. `data/world/manifest.json`
 
 Служебные метаданные сборки:
 
@@ -154,7 +184,7 @@ FeatureCollection только с геометрией. Каждый feature:
 }
 ```
 
-## 7. `data/balance.json`
+## 8. `data/balance.json`
 
 Все числа, которые можно менять без правки кода:
 
@@ -213,7 +243,7 @@ FeatureCollection только с геометрией. Каждый feature:
 | `minAttackers` | Минимум атакующих полков |
 | `terrainDefense` | Множитель защиты по местности |
 
-## 8. Сохранение (M1)
+## 9. Сохранение (M1)
 
 Ключ localStorage: `iron-atlas-save-v1`. Версия схемы: `1`.
 
@@ -253,7 +283,7 @@ FeatureCollection только с геометрией. Каждый feature:
 - Автосохранение — после каждого действия и конца хода.
 - При завершении кампании сохранение удаляется, чтобы не начинать заново с экрана победы.
 
-## 9. Соглашения
+## 10. Соглашения
 
 - Кодировка всех JSON и JS — UTF-8.
 - Деньги — целые числа в условных единицах, никаких float в казне.

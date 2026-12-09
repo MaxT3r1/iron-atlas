@@ -5,16 +5,18 @@ import { projectLonLat, projectRing } from './projection.js';
 import { boundsOfRing, mergeBounds } from './geometry.js';
 
 export async function loadWorld() {
-  const [geo, provinces, countries, balance] = await Promise.all([
+  const [geo, provinces, countries, cities, balance] = await Promise.all([
     fetchJson(WORLD_URLS.provincesGeo, 'геометрию провинций'),
     fetchJson(WORLD_URLS.provinces, 'справочник провинций'),
     fetchJson(WORLD_URLS.countries, 'справочник стран'),
+    fetchJson(WORLD_URLS.cities, 'справочник городов'),
     fetchJson(WORLD_URLS.balance, 'баланс')
   ]);
 
   if (!Array.isArray(geo?.features)) throw new Error('Файл провинций повреждён: нет features');
   if (!Array.isArray(provinces)) throw new Error('Справочник провинций пуст');
   if (!Array.isArray(countries)) throw new Error('Справочник стран пуст');
+  if (!Array.isArray(cities)) throw new Error('Справочник городов пуст');
 
   const countriesById = new Map(countries.map((country) => [country.id, country]));
   const provincesById = new Map(provinces.map((province) => [province.id, province]));
@@ -66,6 +68,13 @@ export async function loadWorld() {
   // Крупные провинции рисуем первыми, мелкие — поверх и первыми в хит-тесте.
   features.sort((a, b) => boundsSize(b.bbox) - boundsSize(a.bbox));
 
+  const preparedCities = cities
+    .filter((city) => Number.isFinite(city.lon) && Number.isFinite(city.lat))
+    .map((city) => {
+      const [x, y] = projectLonLat(city.lon, city.lat);
+      return { ...city, worldX: x, worldY: y };
+    });
+
   return {
     features,
     featuresById: new Map(features.map((feature) => [feature.id, feature])),
@@ -74,6 +83,7 @@ export async function loadWorld() {
     countriesById,
     provinces,
     provincesById,
+    cities: preparedCities,
     balance,
     totalProvinces: features.length
   };

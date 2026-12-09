@@ -8,6 +8,7 @@ const read = (name) =>
 const countries = read('countries.json');
 const provinces = read('provinces.json');
 const geo = read('provinces.geojson');
+const cities = read('cities.json');
 
 const countryById = new Map(countries.map((country) => [country.id, country]));
 const provinceById = new Map(provinces.map((province) => [province.id, province]));
@@ -93,6 +94,25 @@ test('играбельность: не менее 180 стран имеют вн
   for (const country of countries) {
     assert.equal(typeof country.playable, 'boolean');
   }
+});
+
+test('города: крупные точки мира с валидными координатами', () => {
+  assert.ok(cities.length >= 450, `городов: ${cities.length}`);
+  const ids = new Set();
+  for (const city of cities) {
+    assert.ok(city.id && !ids.has(city.id), `${city.id}: повтор или пустой id`);
+    ids.add(city.id);
+    assert.ok(typeof city.name === 'string' && city.name.length > 0, `${city.id}: нет названия`);
+    assert.ok(Number.isFinite(city.lon) && city.lon >= -180 && city.lon <= 180, `${city.id}: lon`);
+    assert.ok(Number.isFinite(city.lat) && city.lat >= -58 && city.lat <= 85, `${city.id}: lat`);
+    assert.ok(Number.isFinite(city.population) && city.population >= 0, `${city.id}: население`);
+    assert.ok(
+      city.capital === true || city.population >= 1_000_000,
+      `${city.id}: не столица и меньше миллиона`
+    );
+  }
+  assert.ok(cities.filter((city) => city.capital).length >= 150, 'слишком мало столиц');
+  assert.ok(cities.filter((city) => city.population >= 1_000_000).length >= 350, 'слишком мало миллионников');
 });
 
 test('местность входит в известный набор', () => {
