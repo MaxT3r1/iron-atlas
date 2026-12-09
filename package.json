@@ -1,0 +1,23 @@
+{
+  "name": "iron-atlas",
+  "version": "0.1.0",
+  "private": true,
+  "description": "IRON ATLAS — turn-based world map strategy in the browser.",
+  "author": "MaxT3r1",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/MaxT3r1/iron-atlas.git"
+  },
+  "homepage": "https://maxt3r1.github.io/iron-atlas/",
+  "main": "desktop/main.js",
+  "scripts": {
+    "start": "electron .",
+    "smoke": "electron . --smoke-test",
+    "dist": "electron-builder --win nsis"
+  },
+  "devDependencies": {
+    "electron": "^45.6.2",
+    "electron-builder": "^26.18.0"
+  }
+}

@@ -1,0 +1,44 @@
+appId: com.maxt3r1.ironatlas
+productName: IRON ATLAS
+copyright: Copyright © 2026 IRON ATLAS contributors
+
+directories:
+  output: dist
+  buildResources: build
+
+files:
+  - index.html
+  - .nojekyll
+  - src/**/*
+  - data/**/*
+  - assets/**/*
+  - desktop/**/*
+  - package.json
+  - "!docs/**/*"
+  - "!tools/**/*"
+  - "!build/**/*"
+  - "!dist/**/*"
+  - "!**/*.map"
+
+asar: true
+
+win:
+  target:
+    - target: nsis
+      arch:
+        - x64
+  icon: build/icon.ico
+  artifactName: IRON-ATLAS-Setup-${version}.${ext}
+
+nsis:
+  oneClick: true
+  perMachine: false
+  allowElevation: true
+  createDesktopShortcut: always
+  createStartMenuShortcut: true
+  shortcutName: IRON ATLAS
+  uninstallDisplayName: IRON ATLAS
+  deleteAppDataOnUninstall: false
+  installerIcon: build/icon.ico
+  uninstallerIcon: build/icon.ico
+  installerHeaderIcon: build/icon.ico

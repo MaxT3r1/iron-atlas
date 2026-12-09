@@ -3,6 +3,7 @@
 **Пошаговая стратегия на карте мира в браузере.** Ванильный JavaScript, Canvas и ноль зависимостей.
 
 **Играть онлайн:** [maxt3r1.github.io/iron-atlas](https://maxt3r1.github.io/iron-atlas/)
+**Скачать для Windows:** [установщик в Releases](https://github.com/MaxT3r1/iron-atlas/releases/latest) (Windows 10/11, x64)
 
 ![Скриншот игры](assets/screenshot.jpg)
 
@@ -27,7 +28,24 @@ powershell -ExecutionPolicy Bypass -File .\tools\serve.ps1
 
 Откройте [http://localhost:8080/](http://localhost:8080/). Другой порт: `-Port 3000`.
 
-Если установлен Node.js, подойдёт и `npx serve .` — но для самого проекта Node не нужен.
+Если установлен Node.js, подойдёт и `npx serve .` — но для самой игры Node не нужен.
+
+## Установщик для Windows
+
+Готовый `IRON-ATLAS-Setup-0.1.0.exe` лежит в [Releases](https://github.com/MaxT3r1/iron-atlas/releases/latest), а не в файлах репозитория: так удобнее хранить версии и не раздувать историю git.
+
+- Установка для текущего пользователя, без прав администратора.
+- Ярлыки на рабочем столе и в меню «Пуск», удаление через «Приложения».
+- Установщик не подписан цифровым сертификатом, поэтому SmartScreen может показать предупреждение: «Подробнее» → «Выполнить в любом случае».
+
+Собрать установщик самому:
+
+```powershell
+npm install
+npm run dist
+```
+
+Результат — `dist/IRON-ATLAS-Setup-<version>.exe`. Node.js нужен только для сборки десктопной версии. Запуск Electron-приложения в режиме разработки: `npm start`.
 
 ## Управление
 
@@ -50,9 +68,11 @@ powershell -ExecutionPolicy Bypass -File .\tools\serve.ps1
 ```text
 world-war/
 ├── index.html
-├── assets/               # скриншоты и будущие иконки/флаги
+├── assets/               # скриншоты, иконка
+├── build/                # иконка для установщика
 ├── data/
 │   └── geo/              # Natural Earth 1:50m admin-0
+├── desktop/              # Electron-обёртка (main.js)
 ├── docs/                 # дизайн, роадмап, формат данных
 ├── src/
 │   ├── main.js           # точка входа
@@ -62,8 +82,11 @@ world-war/
 │   ├── input/            # мышь, колесо, клавиатура
 │   ├── ui/               # HUD и досье территории
 │   └── util/             # форматирование, цвета, локализация
-└── tools/
-    └── serve.ps1         # статический сервер без зависимостей
+├── tools/
+│   ├── serve.ps1         # статический сервер без зависимостей
+│   └── make-icon.ps1     # генерация icon.ico
+├── electron-builder.yml  # конфигурация NSIS-установщика
+└── package.json          # Electron, скрипты сборки
 ```
 
 ## Статус и планы
