@@ -40,6 +40,7 @@ let lastFrame = 0;
 let lastHudUpdate = 0;
 let lastAutosave = 0;
 let resultShown = false;
+let menuResumeSpeed = 0;
 
 async function boot() {
   try {
@@ -250,6 +251,7 @@ function openStartScreen() {
   selectedId = null;
   resultShown = false;
   if (game && game.status === 'playing') {
+    menuResumeSpeed = game.speed;
     setSpeed(game, 0);
     hud.updateSpeedButtons(game);
   }
@@ -358,7 +360,7 @@ function resumeCampaign() {
   if (!game) return;
   startScreen.close();
   hud.showGame();
-  setSpeed(game, game.lastSpeed || 1);
+  setSpeed(game, menuResumeSpeed > 0 ? menuResumeSpeed : 0);
   lastFrame = performance.now();
   refreshUI();
 }

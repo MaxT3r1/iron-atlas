@@ -105,7 +105,7 @@ button {
   gap: 24px;
   padding: 15px 24px 34px;
   pointer-events: none;
-  background: linear-gradient(180deg, rgba(3, 8, 13, 0.92), rgba(3, 8, 13, 0.5) 58%, transparent);
+  background: linear-gradient(180deg, rgba(3, 8, 13, 0.98) 0%, rgba(3, 8, 13, 0.92) 55%, transparent 100%);
 }
 
 .brand {

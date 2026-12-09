@@ -1,4 +1,4 @@
-# IRON ATLAS
+﻿# IRON ATLAS
 
 **Военная стратегия реального времени на карте мира в браузере.** Ванильный JavaScript, Canvas и ноль обязательных зависимостей.
 
@@ -61,7 +61,7 @@ powershell -ExecutionPolicy Bypass -File .\tools\serve.ps1
 
 ## Установщик для Windows
 
-Готовый `IRON-ATLAS-Setup-0.3.0.exe` лежит в [Releases](https://github.com/MaxT3r1/iron-atlas/releases/latest), а не в файлах репозитория: так удобнее хранить версии и не раздувать историю git.
+Готовый `IRON-ATLAS-Setup-0.3.1.exe` лежит в [Releases](https://github.com/MaxT3r1/iron-atlas/releases/latest), а не в файлах репозитория: так удобнее хранить версии и не раздувать историю git.
 
 - Установка для текущего пользователя, без прав администратора.
 - Ярлыки на рабочем столе и в меню «Пуск», удаление через «Приложения».
@@ -152,3 +152,4 @@ node tools/build-cities.mjs
 ```
 
 Сырые GeoJSON-файлы скачиваются в `data/geo/` и не коммитятся; сгенерированные `data/world/countries.json`, `countries.geojson`, `cities.json` — коммитятся. `provinces.json` и `provinces.geojson` — промежуточные файлы сборки, в репозиторий и установщик не попадают.
+
