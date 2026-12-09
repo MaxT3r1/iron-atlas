@@ -20,6 +20,8 @@ files:
   - "!dist/**/*"
   - "!data/geo/**/*"
   - "!data/world/.build/**/*"
+  - "!data/world/provinces.json"
+  - "!data/world/provinces.geojson"
   - "!**/*.map"
 
 asar: true

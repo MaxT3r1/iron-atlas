@@ -185,7 +185,10 @@ function runSmokeTest() {
           turn: document.getElementById('hud-turn')?.textContent ?? null,
           status: window.__IRON_ATLAS__?.game?.status ?? null,
           startHidden: document.getElementById('start-screen')?.hidden ?? null,
-          panel: document.getElementById('province-name')?.textContent ?? null
+          panel: document.getElementById('province-name')?.textContent ?? null,
+          equipment: document.getElementById('hud-equipment')?.textContent ?? null,
+          speed: window.__IRON_ATLAS__?.game?.speed ?? null,
+          time: window.__IRON_ATLAS__?.game?.time ?? null
         })`);
         return state.startHidden === true && state.status === 'playing' ? state : null;
       });
@@ -194,32 +197,42 @@ function runSmokeTest() {
         throw new Error(`Кампания не началась: ${JSON.stringify(started)}`);
       }
 
-      // Даём кадру перерисоваться после скрытия стартового экрана.
-      await new Promise((resolve) => setTimeout(resolve, 700));
+      // Ставим на паузу и ждём, пока исчезнет стартовый тост, чтобы
+      // скриншот показывал чистую карту.
+      await mainWindow.webContents.executeJavaScript(`window.__IRON_ATLAS__.setSpeed(0); true`);
+      await new Promise((resolve) => setTimeout(resolve, 5200));
       const image = await mainWindow.webContents.capturePage();
       const outputDir = app.isPackaged ? app.getPath('temp') : path.join(APP_ROOT, 'dist');
       await fs.promises.mkdir(outputDir, { recursive: true });
       const screenshotPath = path.join(outputDir, 'iron-atlas-smoke.png');
       await fs.promises.writeFile(screenshotPath, image.toPNG());
 
-      await mainWindow.webContents.executeJavaScript(`window.__IRON_ATLAS__.endTurn()`);
-      const afterTurn = await waitFor(async () => {
+      await mainWindow.webContents.executeJavaScript(`window.__IRON_ATLAS__.advance(2); true`);
+      const afterAdvance = await waitFor(async () => {
         const state = await mainWindow.webContents.executeJavaScript(`({
-          turn: window.__IRON_ATLAS__?.game?.turn ?? null,
+          time: window.__IRON_ATLAS__?.game?.time ?? null,
+          turn: document.getElementById('hud-turn')?.textContent ?? null,
           status: window.__IRON_ATLAS__?.game?.status ?? null,
-          treasury: document.getElementById('hud-treasury')?.textContent ?? null
+          treasury: document.getElementById('hud-treasury')?.textContent ?? null,
+          equipment: document.getElementById('hud-equipment')?.textContent ?? null,
+          divisions: window.__IRON_ATLAS__?.game?.stats?.playerDivisions ?? null
         })`);
-        return state.turn === 2 ? state : null;
+        return state.time >= started.time + 2 ? state : null;
       });
 
       const result = {
         ...initial,
         gameCountry: started.country,
-        gameTurn: started.turn,
+        gameTime: started.turn,
         gamePanel: started.panel,
-        turnAfterEnd: afterTurn.turn,
-        gameStatus: afterTurn.status,
-        treasuryAfterEnd: afterTurn.treasury
+        gameEquipment: started.equipment,
+        gameSpeed: started.speed,
+        timeAfterAdvance: afterAdvance.time,
+        turnAfterAdvance: afterAdvance.turn,
+        gameStatus: afterAdvance.status,
+        treasuryAfterAdvance: afterAdvance.treasury,
+        equipmentAfterAdvance: afterAdvance.equipment,
+        divisionsAfterAdvance: afterAdvance.divisions
       };
 
       console.log(`SMOKE_RESULT ${JSON.stringify(result)}`);

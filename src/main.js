@@ -1,4 +1,4 @@
-// Точка входа: загрузка мира, выбор кампании, игровой цикл и интерфейс.
+// Точка входа: загрузка мира, выбор кампании, реальное время и интерфейс.
 
 import { CONFIG, INITIAL_VIEW } from './config.js';
 import { loadWorld } from './map/loader.js';
@@ -8,8 +8,16 @@ import { Renderer } from './render/renderer.js';
 import { Hud } from './ui/hud.js';
 import { StartScreen } from './ui/start-screen.js';
 import { setupInput } from './input/pointer.js';
-import { addLog, attackProvince, createGame, endTurn, moveTroops } from './core/game.js';
-import { recruit } from './core/economy.js';
+import {
+  addLog,
+  advanceTime,
+  createGame,
+  orderAttack,
+  orderMove,
+  setSpeed,
+  togglePause
+} from './core/game.js';
+import { recruitDivision } from './core/economy.js';
 import {
   clearSavedGame,
   loadFromStorage,
@@ -28,13 +36,16 @@ let game = null;
 let selectedId = null;
 let actionMode = null;
 let targetIds = [];
-let aiBusy = false;
+let lastFrame = 0;
+let lastHudUpdate = 0;
+let lastAutosave = 0;
+let resultShown = false;
 
 async function boot() {
   try {
     world = await loadWorld();
     hud.setWorld(world);
-    hud.setMapStats(world.countries.length, world.totalProvinces);
+    hud.setMapStats(world.countries.length, world.cities.length);
 
     camera = new Camera();
     camera.setBounds(world.bounds);
@@ -59,7 +70,7 @@ async function boot() {
       hud,
       onSelect: handleSelect,
       onCancel: handleCancel,
-      onEndTurn: handleEndTurn,
+      onTogglePause: handleTogglePause,
       onReset: () => {
         fitInitialView();
         hud.hideTooltip();
@@ -69,7 +80,6 @@ async function boot() {
     hud.hideLoading();
     openStartScreen();
 
-    // Отладочный доступ из консоли разработчика и smoke-теста.
     window.__IRON_ATLAS__ = {
       camera,
       world,
@@ -81,9 +91,11 @@ async function boot() {
       },
       startGame: startCampaign,
       continueGame: continueCampaign,
-      endTurn: handleEndTurn,
-      selectProvince: (provinceId) => {
-        selectedId = provinceId;
+      advance: (months = 1) => advanceGame(months),
+      setSpeed: (speed) => handleSpeed(speed),
+      togglePause: handleTogglePause,
+      selectProvince: (featureId) => {
+        selectedId = featureId;
         actionMode = null;
         targetIds = [];
         refreshUI();
@@ -91,13 +103,18 @@ async function boot() {
       fitInitialView,
       focusCountry
     };
+
+    requestAnimationFrame(gameLoop);
   } catch (error) {
     hud.showError(error);
   }
 }
 
 function bindUi() {
-  document.getElementById('end-turn')?.addEventListener('click', handleEndTurn);
+  document.getElementById('time-pause')?.addEventListener('click', handleTogglePause);
+  document.getElementById('speed-1')?.addEventListener('click', () => handleSpeed(1));
+  document.getElementById('speed-2')?.addEventListener('click', () => handleSpeed(2));
+  document.getElementById('speed-4')?.addEventListener('click', () => handleSpeed(4));
   document.getElementById('menu-button')?.addEventListener('click', openMenu);
   document.getElementById('action-recruit')?.addEventListener('click', handleRecruit);
   document.getElementById('action-move')?.addEventListener('click', () => toggleActionMode('move'));
@@ -125,7 +142,91 @@ function bindUi() {
     hud.showToast('Кампания завершена. Откройте меню, чтобы начать заново.', 'info', 4200);
   });
 
-  window.addEventListener('resize', () => renderer?.resize());
+  window.addEventListener('resize', () => {
+    renderer?.resize();
+    refreshUI();
+  });
+
+  document.addEventListener('visibilitychange', () => {
+    if (!game || game.status !== 'playing') return;
+    if (document.hidden) {
+      setSpeed(game, 0);
+      hud.updateSpeedButtons(game);
+      autosave();
+    }
+    lastFrame = performance.now();
+  });
+}
+
+function gameLoop(now) {
+  const dt = lastFrame > 0 ? Math.min(2, Math.max(0, (now - lastFrame) / 1000)) : 0;
+  lastFrame = now;
+
+  if (game && game.status === 'playing' && game.speed > 0) {
+    const monthsPerSecond = world.balance.time?.monthsPerSecond ?? 1;
+    const months = dt * game.speed * monthsPerSecond;
+
+    if (months > 0) {
+      const result = advanceTime(world, game, world.balance, months);
+      if (result.events?.length) handleEvents(result.events);
+      renderer.invalidate();
+
+      if (now - lastHudUpdate > 250) {
+        hud.updateTopbar(game);
+        lastHudUpdate = now;
+      }
+      if (now - lastAutosave > 10000) {
+        autosave({ silent: true });
+        lastAutosave = now;
+      }
+      if (game.status !== 'playing') handleGameEnd();
+    }
+  }
+
+  requestAnimationFrame(gameLoop);
+}
+
+function advanceGame(months) {
+  if (!game) return null;
+  const result = advanceTime(world, game, world.balance, months);
+  if (result.events?.length) handleEvents(result.events);
+  refreshUI();
+  autosave();
+  if (game.status !== 'playing') handleGameEnd();
+  return result;
+}
+
+function handleEvents(events) {
+  for (const event of events) {
+    if (event.type === 'capture') {
+      const target = world.featuresById.get(event.toId);
+      if (event.attackerId === game.playerId) {
+        hud.showToast(`Захвачена страна: ${target?.name ?? '—'}.`, 'success', 2600);
+      } else if (event.defenderId === game.playerId) {
+        hud.showToast(`Потеряна страна: ${target?.name ?? '—'}.`, 'danger', 3200);
+      }
+    } else if (event.type === 'battle') {
+      const target = world.featuresById.get(event.toId);
+      if (event.attackerId === game.playerId) {
+        hud.showToast(
+          `Атака на страну ${target?.name ?? '—'} отбита. Потери: ${event.attackerLoss} / ${event.defenderLoss} див.`,
+          'danger',
+          3200
+        );
+      } else if (event.defenderId === game.playerId) {
+        hud.showToast(`Атака на страну ${target?.name ?? '—'} отбита!`, 'success', 3000);
+      }
+    } else if (event.type === 'disband' && event.powerId === game.playerId) {
+      hud.showToast(
+        `Не хватило денег на содержание: расформировано ${event.count} див.`,
+        'danger',
+        3600
+      );
+    }
+  }
+
+  refreshUI();
+  if (game.status !== 'playing') handleGameEnd();
 }
 
 function fitInitialView() {
@@ -139,6 +240,7 @@ function fitInitialView() {
     maxY: southEast[1]
   };
   camera.fit(view, Math.min(56, camera.width * 0.06));
+  camera.initialFitZoom = camera.zoom;
   renderer.invalidate();
 }
 
@@ -146,6 +248,11 @@ function openStartScreen() {
   actionMode = null;
   targetIds = [];
   selectedId = null;
+  resultShown = false;
+  if (game && game.status === 'playing') {
+    setSpeed(game, 0);
+    hud.updateSpeedButtons(game);
+  }
   hud.hideResult();
   hud.hideTooltip();
   hud.hideGame();
@@ -169,7 +276,7 @@ function openStartScreen() {
 }
 
 function openMenu() {
-  if (!game || aiBusy) return;
+  if (!game) return;
   openStartScreen();
 }
 
@@ -185,7 +292,7 @@ function startCampaign(countryId) {
     return false;
   }
   if (country.playable === false) {
-    hud.showToast('Эта держава изолирована: в M1 до неё нельзя добраться без флота.', 'danger');
+    hud.showToast('Эта держава изолирована: до неё нельзя добраться без флота.', 'danger');
     return false;
   }
 
@@ -195,24 +302,25 @@ function startCampaign(countryId) {
     seed: randomSeed(),
     balance: world.balance
   });
-  selectedId = country.capitalProvinceId ?? null;
+  selectedId = countryId;
   actionMode = null;
   targetIds = [];
+  resultShown = false;
+  lastFrame = performance.now();
+  lastAutosave = lastFrame;
 
   startScreen.close();
   hud.hideResult();
   hud.showGame();
   focusCountry(countryId);
+  setSpeed(game, 1);
   refreshUI();
   autosave();
 
-  const capital = world.featuresById.get(selectedId);
   hud.showToast(
-    capital
-      ? `Кампания началась: ${country.name}. Столица — ${capital.name}.`
-      : `Кампания началась: ${country.name}.`,
+    `Кампания началась: ${country.name}. Время пошло — Space ставит на паузу.`,
     'success',
-    3600
+    4200
   );
   return true;
 }
@@ -225,9 +333,12 @@ function continueCampaign() {
   }
 
   game = restored;
-  selectedId = world.countriesById.get(game.playerId)?.capitalProvinceId ?? null;
+  selectedId = game.playerId;
   actionMode = null;
   targetIds = [];
+  resultShown = false;
+  lastFrame = performance.now();
+  setSpeed(game, 0);
 
   startScreen.close();
   hud.hideResult();
@@ -238,7 +349,7 @@ function continueCampaign() {
   if (game.status !== 'playing') {
     handleGameEnd();
   } else {
-    hud.showToast('Кампания загружена. Продолжайте наступление.', 'success');
+    hud.showToast('Кампания загружена. Время на паузе — снимите её, когда будете готовы.', 'success', 4200);
   }
   return true;
 }
@@ -247,6 +358,8 @@ function resumeCampaign() {
   if (!game) return;
   startScreen.close();
   hud.showGame();
+  setSpeed(game, game.lastSpeed || 1);
+  lastFrame = performance.now();
   refreshUI();
 }
 
@@ -262,7 +375,6 @@ function handleSelect(feature) {
       executeAction(feature.id);
       return;
     }
-    // Клик мимо цели — просто переключаем досье.
     actionMode = null;
     targetIds = [];
   }
@@ -272,7 +384,7 @@ function handleSelect(feature) {
 }
 
 function handleCancel() {
-  if (!hud.resultOverlay?.hidden) {
+  if (hud.resultOverlay && !hud.resultOverlay.hidden) {
     hud.hideResult();
     return;
   }
@@ -299,6 +411,44 @@ function cancelAction() {
   refreshUI();
 }
 
+function handleTogglePause() {
+  if (!game || game.status !== 'playing') return;
+  if (startScreen.el && !startScreen.el.hidden) return;
+  togglePause(game);
+  hud.updateSpeedButtons(game);
+  lastFrame = performance.now();
+  autosave();
+}
+
+function handleSpeed(speed) {
+  if (!game || game.status !== 'playing') return;
+  setSpeed(game, speed);
+  hud.updateSpeedButtons(game);
+  lastFrame = performance.now();
+  autosave();
+}
+
+function getPlayerArmy(countryId) {
+  if (!game) return null;
+  return game.armies.find(
+    (army) => !army.moving && army.countryId === countryId && army.ownerId === game.playerId
+  ) ?? null;
+}
+
+function getArmyForPanel(countryId) {
+  if (!game) return null;
+  const ownerId = game.territories[countryId]?.ownerId;
+  if (!ownerId) return null;
+  const armies = game.armies.filter(
+    (army) => !army.moving && army.countryId === countryId && army.ownerId === ownerId
+  );
+  if (armies.length === 0) return null;
+  return {
+    divisions: armies.reduce((sum, army) => sum + army.divisions, 0),
+    readyAt: Math.max(...armies.map((army) => army.readyAt ?? 0))
+  };
+}
+
 function toggleActionMode(mode) {
   if (!game || game.status !== 'playing' || !selectedId) return;
   if (actionMode === mode) {
@@ -307,27 +457,25 @@ function toggleActionMode(mode) {
   }
 
   const feature = world.featuresById.get(selectedId);
-  const dynamic = game.provinces[selectedId];
+  const dynamic = game.territories[selectedId];
   if (!feature || !dynamic || dynamic.ownerId !== game.playerId) return;
-  if (dynamic.moved) {
-    hud.showToast('Эта провинция уже действовала в этом ходу.', 'danger');
+
+  const army = getPlayerArmy(selectedId);
+  if (!army) {
+    hud.showToast('В этой стране нет вашей армии.', 'danger');
+    return;
+  }
+  if (game.time < (army.readyAt ?? 0)) {
+    hud.showToast('Дивизии отдыхают после приказа. Подождите или ускорьте время.', 'danger');
+    return;
+  }
+  if (army.divisions < 2) {
+    hud.showToast('Нужно минимум 2 дивизии: одна остаётся в стране.', 'danger');
     return;
   }
 
-  if (mode === 'move') {
-    if (dynamic.regiments < 2) {
-      hud.showToast('Для переброски нужно минимум 2 полка.', 'danger');
-      return;
-    }
-  } else if (mode === 'attack') {
-    if (dynamic.regiments < 3) {
-      hud.showToast('Для атаки нужно минимум 3 полка: один остаётся в гарнизоне.', 'danger');
-      return;
-    }
-  }
-
   const candidates = [...feature.neighbors, ...feature.seaNeighbors].filter((id) => {
-    const target = game.provinces[id];
+    const target = game.territories[id];
     if (!target) return false;
     return mode === 'move'
       ? target.ownerId === game.playerId
@@ -337,8 +485,8 @@ function toggleActionMode(mode) {
   if (candidates.length === 0) {
     hud.showToast(
       mode === 'move'
-        ? 'Нет соседних своих провинций для переброски.'
-        : 'Нет соседних вражеских провинций для атаки.',
+        ? 'Нет соседних своих стран для переброски.'
+        : 'Нет соседних вражеских стран для атаки.',
       'danger'
     );
     return;
@@ -357,11 +505,12 @@ function executeAction(toId) {
 
   if (!fromId || !mode) return;
   const targetFeature = world.featuresById.get(toId);
-  if (!targetFeature) return;
+  const army = getPlayerArmy(fromId);
+  if (!targetFeature || !army) return;
 
   const result = mode === 'move'
-    ? moveTroops(world, game, fromId, toId, world.balance)
-    : attackProvince(world, game, fromId, toId, world.balance);
+    ? orderMove(world, game, army.id, toId, world.balance)
+    : orderAttack(world, game, army.id, toId, world.balance);
 
   if (!result.ok) {
     hud.showToast(result.reason ?? 'Приказ не выполнен.', 'danger');
@@ -369,20 +518,13 @@ function executeAction(toId) {
     return;
   }
 
-  if (mode === 'move') {
-    selectedId = toId;
-    hud.showToast(`Переброшено ${result.amount} полк${pluralRu(result.amount)} в ${targetFeature.name}.`, 'success', 2200);
-  } else if (result.captured) {
-    selectedId = toId;
-    hud.showToast(`Провинция ${targetFeature.name} захвачена!`, 'success', 2600);
-  } else {
-    selectedId = fromId;
-    hud.showToast(
-      `Атака на провинцию ${targetFeature.name} отбита. Потери: ${result.attackerLoss} / ${result.defenderLoss} полков.`,
-      'danger',
-      3400
-    );
-  }
+  hud.showToast(
+    mode === 'move'
+      ? `Отправлено ${result.amount} див. в страну ${targetFeature.name}.`
+      : `${result.amount} див. выдвинулись: ${targetFeature.name}.`,
+    'success',
+    2600
+  );
 
   refreshUI();
   autosave();
@@ -392,67 +534,22 @@ function executeAction(toId) {
 function handleRecruit() {
   if (!game || game.status !== 'playing' || !selectedId) return;
   const feature = world.featuresById.get(selectedId);
-  const result = recruit(world, game, selectedId, world.balance);
+  const result = recruitDivision(world, game, selectedId, world.balance);
   if (!result.ok) {
-    hud.showToast(result.reason ?? 'Найм не удался.', 'danger');
+    hud.showToast(result.reason ?? 'Не удалось создать дивизию.', 'danger');
     return;
   }
 
-  addLog(game, `Нанят полк: ${feature?.name ?? selectedId} (гарнизон ${result.regiments}).`, 'recruit');
+  addLog(game, `Создана дивизия: ${feature?.name ?? selectedId} (${result.divisions}).`, 'recruit');
   refreshUI();
   autosave();
-  hud.showToast(`Нанят полк в ${feature?.name ?? 'провинции'}.`, 'success', 1800);
-}
-
-function handleEndTurn() {
-  if (!game || game.status !== 'playing' || aiBusy) return;
-  if (startScreen.el && !startScreen.el.hidden) return;
-
-  actionMode = null;
-  targetIds = [];
-  aiBusy = true;
-  hud.setEndTurnBusy(true);
-
-  // Даём браузеру перерисовать кнопку «Ход ИИ…» перед синхронным расчётом.
-  window.setTimeout(() => {
-    let outcome = null;
-    let error = null;
-    try {
-      outcome = endTurn(world, game, world.balance);
-    } catch (caught) {
-      error = caught;
-      console.error(caught);
-    }
-
-    aiBusy = false;
-    if (error) {
-      hud.updateTopbar(game);
-      refreshUI();
-      hud.showToast('Ошибка во время хода ИИ. Партия сохранена.', 'danger', 4200);
-      return;
-    }
-
-    if (!outcome?.ok) {
-      hud.updateTopbar(game);
-      refreshUI();
-      hud.showToast(outcome?.reason ?? 'Ход не завершён.', 'danger');
-      return;
-    }
-
-    refreshUI();
-    autosave();
-    const ai = outcome.ai ?? {};
-    hud.showToast(
-      `Ход ${game.turn}. ИИ: атак — ${ai.attacks ?? 0}, захвачено провинций — ${ai.captures ?? 0}.`,
-      'info',
-      3000
-    );
-    if (game.status !== 'playing') handleGameEnd();
-  }, 40);
+  hud.showToast(`Дивизия создана: ${feature?.name ?? '—'}.`, 'success', 1800);
 }
 
 function handleGameEnd() {
-  if (!game || game.status === 'playing') return;
+  if (!game || game.status === 'playing' || resultShown) return;
+  resultShown = true;
+  setSpeed(game, 0);
   clearSavedGame();
   hud.updateTopbar(game);
   hud.renderLog(game.log);
@@ -462,11 +559,12 @@ function handleGameEnd() {
 function refreshUI() {
   if (!game) return;
   const feature = selectedId ? world.featuresById.get(selectedId) ?? null : null;
-  const dynamic = feature ? game.provinces[feature.id] ?? null : null;
+  const dynamic = feature ? game.territories[feature.id] ?? null : null;
+  const army = feature ? getArmyForPanel(feature.id) : null;
 
   hud.updateTopbar(game);
   hud.renderLog(game.log);
-  hud.showProvince({ feature, dynamic, state: game, actionMode });
+  hud.showProvince({ feature, dynamic, army, state: game, actionMode });
 
   renderer.setState({
     game,
@@ -479,31 +577,20 @@ function refreshUI() {
   renderer.invalidate();
 }
 
-function autosave() {
+function autosave({ silent = false } = {}) {
   if (!game || game.status !== 'playing') return;
-  if (saveToStorage(game)) hud.showSaved();
+  if (saveToStorage(game) && !silent) hud.showSaved();
 }
 
 function focusCountry(countryId) {
-  const features = world.features.filter((feature) => feature.countryId === countryId);
-  if (features.length === 0) return;
+  const feature = world.featuresById.get(countryId);
+  if (!feature) return;
 
-  let minX = Infinity;
-  let minY = Infinity;
-  let maxX = -Infinity;
-  let maxY = -Infinity;
-  for (const feature of features) {
-    minX = Math.min(minX, feature.bbox.minX);
-    minY = Math.min(minY, feature.bbox.minY);
-    maxX = Math.max(maxX, feature.bbox.maxX);
-    maxY = Math.max(maxY, feature.bbox.maxY);
-  }
-
-  const centerX = (minX + maxX) / 2;
-  const centerY = (minY + maxY) / 2;
+  const centerX = (feature.bbox.minX + feature.bbox.maxX) / 2;
+  const centerY = (feature.bbox.minY + feature.bbox.maxY) / 2;
   const minSpan = CONFIG.focus.minDegrees;
-  const width = Math.max(maxX - minX, minSpan);
-  const height = Math.max(maxY - minY, minSpan);
+  const width = Math.max(feature.bbox.maxX - feature.bbox.minX, minSpan);
+  const height = Math.max(feature.bbox.maxY - feature.bbox.minY, minSpan);
 
   camera.fit(
     {
@@ -522,15 +609,6 @@ function randomSeed() {
     return globalThis.crypto.getRandomValues(new Uint32Array(1))[0];
   }
   return (Math.random() * 0xffffffff) >>> 0;
-}
-
-function pluralRu(value) {
-  const n = Math.abs(value) % 100;
-  const n1 = n % 10;
-  if (n > 10 && n < 20) return 'ов';
-  if (n1 > 1 && n1 < 5) return 'а';
-  if (n1 === 1) return '';
-  return 'ов';
 }
 
 boot();

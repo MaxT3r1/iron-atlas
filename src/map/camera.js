@@ -12,6 +12,7 @@ export class Camera {
     this.minZoom = 0.1;
     this.maxZoom = 100;
     this.fitZoom = 1;
+    this.initialFitZoom = 1;
     this.bounds = { minX: -180, minY: -180, maxX: 180, maxY: 180 };
     this.initialized = false;
   }

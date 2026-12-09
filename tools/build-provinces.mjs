@@ -102,7 +102,8 @@ for (const feature of countryFeatures) {
     mapColor: Number.isFinite(mapColor) ? mapColor : null,
     capitalPlace: null,
     capitalProvinceId: null,
-    provinceCount: 0
+    provinceCount: 0,
+    geometry: feature.geometry
   };
 
   countries.push(country);
@@ -427,26 +428,59 @@ for (const province of provinces) {
   province.areaKm2 = Math.round(province.areaKm2);
 }
 
+const countryById = new Map(countries.map((country) => [country.id, country]));
+for (const country of countries) {
+  country.neighborsSet = new Set();
+  country.seaNeighborsSet = new Set();
+  country.terrainWeights = new Map();
+}
+
+for (const province of provinces) {
+  const country = countryById.get(province.countryId);
+  if (!country) continue;
+  country.terrainWeights.set(
+    province.terrain,
+    (country.terrainWeights.get(province.terrain) ?? 0) + province.areaKm2
+  );
+
+  for (const neighborId of province.neighbors) {
+    const neighbor = provinceById.get(neighborId);
+    if (!neighbor || neighbor.countryId === country.id) continue;
+    country.neighborsSet.add(neighbor.countryId);
+    countryById.get(neighbor.countryId)?.neighborsSet.add(country.id);
+  }
+  for (const neighborId of province.seaNeighbors) {
+    const neighbor = provinceById.get(neighborId);
+    if (!neighbor || neighbor.countryId === country.id) continue;
+    if (country.neighborsSet.has(neighbor.countryId)) continue;
+    country.seaNeighborsSet.add(neighbor.countryId);
+    countryById.get(neighbor.countryId)?.seaNeighborsSet.add(country.id);
+  }
+}
+
 for (const country of countries) {
   country.population = Math.round(country.population);
   country.gdp = Math.round(country.gdp);
   country.areaKm2 = Math.round(country.areaKm2);
   const owned = provinces.filter((province) => province.countryId === country.id);
-  country.provinceCount = owned.length;
   country.income = owned.reduce((sum, province) => sum + province.income, 0);
-  // Играбельны только страны, у которых есть выход к другой стране по суше
+  country.neighbors = [...country.neighborsSet].sort();
+  country.seaNeighbors = [...country.seaNeighborsSet]
+    .filter((id) => !country.neighbors.includes(id))
+    .sort();
+  delete country.neighborsSet;
+  delete country.seaNeighborsSet;
+  // Играбельны только страны, у которых есть связь с другой страной по суше
   // или через узкий пролив. Полностью изолированные острова остаются на карте,
-  // но не могут ни напасть, ни быть завоёванными в M1 без флота.
-  country.playable = owned.some((province) =>
-    [...province.neighbors, ...province.seaNeighbors].some((neighborId) => {
-      const neighbor = provinceById.get(neighborId);
-      return neighbor && neighbor.countryId !== country.id;
-    })
-  );
-  country.treasury = 50 + country.income * 2;
-  country.manpower = Math.max(20, Math.round(country.population / 1_000_000 * 1.5));
-  country.regiments = owned.reduce((sum, province) => sum + province.regiments, 0);
-  country.alive = owned.length > 0;
+  // но не могут ни напасть, ни быть завоёванными без флота.
+  country.playable = country.neighbors.length + country.seaNeighbors.length > 0;
+  country.terrain = [...country.terrainWeights.entries()]
+    .sort((a, b) => b[1] - a[1])[0]?.[0] ?? 'plains';
+  delete country.terrainWeights;
+  country.center = country.capitalPlace
+    ? [Number(country.capitalPlace.lon.toFixed(4)), Number(country.capitalPlace.lat.toFixed(4))]
+    : geometryCenter(country.geometry);
+  country.capitalName = country.capitalPlace?.name ?? null;
 }
 
 console.log(`Играбельных стран: ${countries.filter((country) => country.playable).length} из ${countries.length}`);
@@ -496,11 +530,32 @@ for (const province of provinces) {
   });
 }
 
+const countryRaw = {
+  type: 'FeatureCollection',
+  features: countries
+    .filter((country) => country.geometry)
+    .map((country) => ({
+      type: 'Feature',
+      properties: { id: country.id },
+      geometry: country.geometry
+    }))
+};
+const countryRawPath = path.join(BUILD, 'countries-raw.geojson');
+const countrySimplifiedPath = path.join(BUILD, 'countries-simplified.geojson');
+writeJson(countryRawPath, countryRaw);
+console.log('mapshaper: упрощение геометрии стран…');
+await mapshaper.runCommands(
+  `-i "${countryRawPath}" -simplify 30% keep-shapes -o "${countrySimplifiedPath}" format=geojson precision=0.001`
+);
+const simplifiedCountries = readJson(countrySimplifiedPath);
+writeJson(path.join(OUT, 'countries.geojson'), simplifiedCountries);
+console.log(`Стран с геометрией: ${simplifiedCountries.features.length}`);
+
 writeJson(path.join(OUT, 'countries.json'), countries.map(countryOutput));
 writeJson(path.join(OUT, 'provinces.json'), provinces.map(provinceOutput));
 writeJson(path.join(OUT, 'provinces.geojson'), { type: 'FeatureCollection', features: geoFeatures });
 writeJson(path.join(OUT, 'manifest.json'), {
-  version: 1,
+  version: 2,
   generatedAt: new Date().toISOString(),
   source: 'Natural Earth 1:10m admin-1 + 1:50m admin-0',
   targetProvinces: TARGET_PROVINCES,
@@ -512,7 +567,7 @@ writeJson(path.join(OUT, 'manifest.json'), {
 });
 
 console.log('Файлы записаны в data/world');
-for (const name of ['countries.json', 'provinces.json', 'provinces.geojson']) {
+for (const name of ['countries.json', 'countries.geojson', 'provinces.json', 'provinces.geojson']) {
   const stat = fs.statSync(path.join(OUT, name));
   console.log(`  ${name}: ${(stat.size / 1024 / 1024).toFixed(2)} МБ`);
 }
@@ -1056,6 +1111,21 @@ function geometryBounds(geometry) {
   return { minX, minY, maxX, maxY };
 }
 
+function geometryCenter(geometry) {
+  let bestRing = null;
+  let bestArea = -Infinity;
+  for (const rings of geometryPolygons(geometry)) {
+    const area = Math.abs(planarRingArea(rings[0]));
+    if (area > bestArea) {
+      bestArea = area;
+      bestRing = rings[0];
+    }
+  }
+  if (!bestRing) return [0, 0];
+  const [x, y] = ringCentroid(bestRing);
+  return [Number(x.toFixed(4)), Number(y.toFixed(4))];
+}
+
 function isLandPoint(lon, lat, countryBboxes) {
   for (const { feature, bbox } of countryBboxes) {
     if (lon < bbox.minX || lon > bbox.maxX || lat < bbox.minY || lat > bbox.maxY) continue;
@@ -1075,13 +1145,15 @@ function countryOutput(country) {
     continent: country.continent,
     subregion: country.subregion,
     color: country.color,
-    capitalProvinceId: country.capitalProvinceId,
-    capitalName: country.capitalPlace?.name ?? null,
+    capital: country.center,
+    capitalName: country.capitalName,
     population: country.population,
     gdp: country.gdp,
     areaKm2: country.areaKm2,
     income: country.income,
-    provinceCount: country.provinceCount,
+    terrain: country.terrain,
+    neighbors: country.neighbors,
+    seaNeighbors: country.seaNeighbors,
     playable: Boolean(country.playable)
   };
 }

@@ -11,8 +11,10 @@ data/geo/admin1-10m.geojson
 data/geo/admin1.geojson
 data/geo/populated-places.geojson
 
-# Временные файлы mapshaper
+# Временные файлы mapshaper и провинции (нужны только для сборки стран)
 data/world/.build/
+data/world/provinces.json
+data/world/provinces.geojson
 
 # ОС и редакторы
 .DS_Store

@@ -231,8 +231,9 @@ button {
   color: var(--danger);
 }
 
-.end-turn {
-  margin-left: 3px;
+.resources {
+  flex-wrap: wrap;
+  justify-content: flex-end;
 }
 
 .button {
@@ -279,10 +280,53 @@ button {
   letter-spacing: 0.02em;
 }
 
-.end-turn {
-  min-height: 38px;
-  padding: 9px 16px;
+.resource-time b {
   font-size: 12px;
+  letter-spacing: 0.01em;
+}
+
+.resource-countries {
+  min-width: 62px;
+}
+
+.time-controls {
+  display: flex;
+  gap: 3px;
+  padding: 2px;
+  border: 1px solid var(--panel-border);
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.speed-button {
+  min-width: 32px;
+  height: 30px;
+  padding: 0 6px;
+  border: 1px solid transparent;
+  border-radius: 2px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  transition: border-color 120ms ease, background 120ms ease, color 120ms ease;
+}
+
+.speed-button:hover:not(:disabled) {
+  border-color: var(--accent-line);
+  color: var(--accent);
+}
+
+.speed-button.is-active {
+  border-color: rgba(255, 209, 102, 0.55);
+  background: var(--accent);
+  color: #1a1406;
+  font-weight: 700;
+}
+
+.speed-button:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
 }
 
 .icon-button {
@@ -529,7 +573,7 @@ button {
 
 .log-turn {
   flex: none;
-  min-width: 21px;
+  min-width: 44px;
   color: var(--muted-dim);
   font-variant-numeric: tabular-nums;
 }
@@ -1279,7 +1323,7 @@ button {
     gap: 13px;
   }
 
-  .resource-provinces {
+  .resource-countries {
     display: none;
   }
 
@@ -1385,8 +1429,9 @@ button {
     font-size: 12px;
   }
 
-  .end-turn {
-    padding: 8px 10px;
+  .speed-button {
+    min-width: 28px;
+    height: 28px;
     font-size: 10px;
   }
 

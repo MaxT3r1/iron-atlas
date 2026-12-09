@@ -1,6 +1,7 @@
 // Стартовый экран: выбор играбельной державы и продолжение сохранения.
 
 import { formatCount, formatPopulation } from '../util/format.js';
+import { formatGameTime } from './hud.js';
 
 export class StartScreen {
   constructor() {
@@ -36,8 +37,8 @@ export class StartScreen {
       .filter((country) => country.playable !== false)
       .sort(
         (a, b) =>
-          b.provinceCount - a.provinceCount ||
           b.income - a.income ||
+          b.population - a.population ||
           a.name.localeCompare(b.name, 'ru')
       );
 
@@ -63,7 +64,7 @@ export class StartScreen {
     if (this.saveNote) {
       const savedCountry = saveSummary ? this.world?.countriesById.get(saveSummary.playerId) : null;
       this.saveNote.textContent = savedCountry
-        ? `Сохранение: ${savedCountry.name}, ход ${saveSummary.turn}.`
+        ? `Сохранение: ${savedCountry.name}, ${formatGameTime(saveSummary.time, this.world?.balance)}.`
         : 'Сохранение появится автоматически после первого действия.';
     }
 
@@ -156,7 +157,8 @@ export class StartScreen {
       name.textContent = country.name;
       const meta = document.createElement('span');
       meta.className = 'country-row-meta';
-      meta.textContent = `${country.provinceCount} провинц${pluralProvince(country.provinceCount)} · доход ${formatCount(country.income)}`;
+      const neighbors = country.neighbors.length + country.seaNeighbors.length;
+      meta.textContent = `доход ${formatCount(country.income)} · ${neighbors} ${pluralNeighbor(neighbors)}`;
       body.append(name, meta);
 
       const difficulty = document.createElement('span');
@@ -219,25 +221,27 @@ export class StartScreen {
     difficulty.textContent = info.label;
     top.append(swatch, name, difficulty);
 
+    const neighbors = country.neighbors.length + country.seaNeighbors.length;
     const meta = document.createElement('div');
     meta.className = 'selected-country-meta';
     const parts = [
-      `${country.provinceCount} провинц${pluralProvince(country.provinceCount)}`,
       `доход ${formatCount(country.income)}`,
-      `население ${formatPopulation(country.population)}`
+      `население ${formatPopulation(country.population)}`,
+      `${neighbors} ${pluralNeighbor(neighbors)}`
     ];
-    const capital = this.world?.provincesById.get(country.capitalProvinceId);
-    if (capital) parts.push(`столица ${capital.name}`);
+    if (country.capitalName) parts.push(`столица ${country.capitalName}`);
     meta.textContent = parts.join(' · ');
 
     const hint = document.createElement('div');
     hint.className = 'selected-country-hint';
     hint.textContent =
-      country.provinceCount >= 6
-        ? 'Много фронтов и большой запас людей. Хороший выбор для первой кампании.'
-        : country.provinceCount >= 3
-          ? 'Сбалансированный старт: есть пространство для манёвра и роста.'
-          : 'Трудный старт. Придётся действовать быстро и не оставлять гарнизоны без прикрытия.';
+      country.income >= 100
+        ? 'Сверхдержава: много доходов, людей и соседей. Хороший выбор для первой кампании.'
+        : country.income >= 40
+          ? 'Крупная держава: хватает ресурсов на несколько фронтов и быстрый рост армии.'
+          : country.income >= 15
+            ? 'Средняя держава: есть пространство для манёвра, но каждый конфликт нужно выбирать.'
+            : 'Малый старт. Придётся действовать быстро, беречь дивизии и искать слабых соседей.';
 
     this.selectedEl.append(top, meta, hint);
   }
@@ -256,17 +260,17 @@ export class StartScreen {
 }
 
 function difficultyOf(country) {
-  if (country.provinceCount >= 10) return { label: 'Сверхдержава', tone: 'great' };
-  if (country.provinceCount >= 6) return { label: 'Великая держава', tone: 'major' };
-  if (country.provinceCount >= 3) return { label: 'Средняя держава', tone: 'medium' };
+  if (country.income >= 100) return { label: 'Сверхдержава', tone: 'great' };
+  if (country.income >= 40) return { label: 'Великая держава', tone: 'major' };
+  if (country.income >= 15) return { label: 'Средняя держава', tone: 'medium' };
   return { label: 'Малый старт', tone: 'small' };
 }
 
-function pluralProvince(value) {
+function pluralNeighbor(value) {
   const n = Math.abs(value) % 100;
   const n1 = n % 10;
-  if (n > 10 && n < 20) return 'ий';
-  if (n1 > 1 && n1 < 5) return 'ии';
-  if (n1 === 1) return 'ия';
-  return 'ий';
+  if (n > 10 && n < 20) return 'соседей';
+  if (n1 > 1 && n1 < 5) return 'соседа';
+  if (n1 === 1) return 'сосед';
+  return 'соседей';
 }

@@ -1,12 +1,18 @@
-// Игровое состояние и правила M1: ходы, приказы, бой, ИИ, победа.
-// Модуль не знает о DOM и Canvas — его можно тестировать в Node.
+// Игровое состояние реального времени: страны, армии-дивизии, приказы,
+// бой, ИИ, победа. Модуль не знает о DOM и Canvas — его можно тестировать
+// в Node.
 
-import { chance, hashString, nextRandom } from './rng.js';
-import { canAttack, resolveAttack } from './combat.js';
-import { collectIncome, recruit, refreshCountryStats } from './economy.js';
+import { chance, hashString } from './rng.js';
+import { resolveBattle } from './combat.js';
+import {
+  collectMonthlyIncome,
+  getStationaryArmy,
+  refreshPowerStats,
+  recruitDivision
+} from './economy.js';
 
-const LOG_LIMIT = 80;
-
+const LOG_LIMIT = 100;
+const SIMULATION_STEP = 0.1;
 const AGGRESSION = {
   aggressive: 0.62,
   opportunist: 0.4,
@@ -18,21 +24,26 @@ export function createGame(world, { playerId, seed = Date.now(), balance }) {
   if (!player) throw new Error(`Неизвестная страна: ${playerId}`);
 
   const state = {
-    version: 1,
+    version: 3,
     seed: seed >>> 0,
     rngState: (seed >>> 0) || 1,
-    turn: 1,
+    time: 1,
+    monthAccumulator: 0,
+    speed: 1,
+    lastSpeed: 1,
     playerId,
     status: 'playing',
-    countries: {},
-    provinces: {},
+    powers: {},
+    territories: {},
+    armies: [],
+    nextArmyId: 1,
     log: [],
     stats: {},
     lastBattle: null
   };
 
   for (const country of world.countries) {
-    state.countries[country.id] = {
+    state.powers[country.id] = {
       id: country.id,
       treasury: Math.round(
         balance.economy.startingTreasury +
@@ -45,238 +56,537 @@ export function createGame(world, { playerId, seed = Date.now(), balance }) {
             (country.population / 1_000_000) * balance.economy.startingManpowerPerMillion
         )
       ),
-      alive: true,
+      equipment: Math.round(
+        balance.economy.startingEquipmentBase +
+          country.income * balance.economy.startingEquipmentPerIncome
+      ),
       ai: country.id !== playerId,
       aiProfile: profileFor(country.id),
-      capitalLost: false
+      alive: true,
+      countryCount: 0,
+      income: 0,
+      upkeep: 0,
+      divisions: 0,
+      population: 0,
+      netIncome: 0
     };
+    state.territories[country.id] = { ownerId: country.id };
+    state.armies.push({
+      id: `army-${state.nextArmyId++}`,
+      ownerId: country.id,
+      countryId: country.id,
+      divisions: startingDivisionsFor(country, balance),
+      moving: null,
+      readyAt: 0
+    });
   }
 
-  for (const province of world.provinces) {
-    state.provinces[province.id] = {
-      ownerId: province.countryId,
-      regiments: province.regiments ?? 1,
-      moved: false
-    };
-  }
-
-  refreshCountryStats(world, state, balance);
-  addLog(state, `Кампания началась: ${player.name}.`, 'start');
+  refreshPowerStats(world, state, balance);
+  addLog(state, `Кампания началась: ${player.name}. Время пошло.`, 'start');
   return state;
 }
 
-export function getOwnedProvinceIds(state, countryId) {
+export function startingDivisionsFor(country, balance) {
+  let divisions = balance.army?.startingDivisions ?? 2;
+  if (country.population >= (balance.army?.populationBonusThreshold ?? 30_000_000)) {
+    divisions += 1;
+  }
+  if (country.income >= (balance.army?.incomeBonusThreshold ?? 50)) {
+    divisions += 1;
+  }
+  return Math.min(balance.army?.maxStartingDivisions ?? 4, divisions);
+}
+
+export function getOwnedCountryIds(state, powerId) {
   const result = [];
-  for (const [provinceId, province] of Object.entries(state.provinces)) {
-    if (province.ownerId === countryId) result.push(provinceId);
+  for (const [countryId, territory] of Object.entries(state.territories)) {
+    if (territory.ownerId === powerId) result.push(countryId);
   }
   return result;
 }
 
-export function hasEnemyNeighbor(world, state, provinceId, countryId) {
-  const province = world.provincesById.get(provinceId);
-  if (!province) return false;
-  for (const neighborId of [...province.neighbors, ...province.seaNeighbors]) {
-    if (state.provinces[neighborId]?.ownerId !== countryId) return true;
+export function hasEnemyNeighbor(world, state, countryId, powerId) {
+  const country = world.countriesById.get(countryId);
+  if (!country) return false;
+  for (const neighborId of [...country.neighbors, ...country.seaNeighbors]) {
+    if (state.territories[neighborId]?.ownerId !== powerId) return true;
   }
   return false;
 }
 
-export function moveTroops(world, state, fromId, toId, balance, { silent = false } = {}) {
-  if (state.status !== 'playing') return { ok: false, reason: 'Партия завершена' };
-  const from = world.provincesById.get(fromId);
-  const to = world.provincesById.get(toId);
-  const source = state.provinces[fromId];
-  const target = state.provinces[toId];
-  if (!from || !to || !source || !target) return { ok: false, reason: 'Провинция не найдена' };
-  if (source.ownerId !== target.ownerId) return { ok: false, reason: 'Провинция принадлежит противнику' };
-  if (source.moved) return { ok: false, reason: 'Эти войска уже действовали в этом ходу' };
-  if (source.regiments < 2) return { ok: false, reason: 'Нужно минимум 2 полка' };
+export function getDefendingDivisions(state, countryId) {
+  const ownerId = state.territories[countryId]?.ownerId;
+  if (!ownerId) return 0;
+  let total = 0;
+  for (const army of state.armies) {
+    if (army.moving || army.countryId !== countryId || army.ownerId !== ownerId) continue;
+    total += army.divisions;
+  }
+  return total;
+}
+
+export function setSpeed(state, speed) {
+  const allowed = [0, 1, 2, 4];
+  const next = allowed.includes(speed) ? speed : 1;
+  if (state.speed > 0 && next === 0) state.lastSpeed = state.speed;
+  if (next > 0) state.lastSpeed = next;
+  state.speed = next;
+  return state.speed;
+}
+
+export function togglePause(state) {
+  return setSpeed(state, state.speed > 0 ? 0 : (state.lastSpeed || 1));
+}
+
+export function orderMove(world, state, armyId, toId, balance, { amount = null } = {}) {
+  return createOrder(world, state, armyId, toId, balance, { amount, hostile: false });
+}
+
+export function orderAttack(world, state, armyId, toId, balance, { amount = null } = {}) {
+  return createOrder(world, state, armyId, toId, balance, { amount, hostile: true });
+}
+
+function createOrder(world, state, armyId, toId, balance, { amount, hostile }) {
+  if (state.status !== 'playing') return { ok: false, reason: 'Кампания завершена' };
+
+  const army = state.armies.find((item) => item.id === armyId);
+  const to = world.countriesById.get(toId);
+  const from = army ? world.countriesById.get(army.countryId) : null;
+  if (!army || !to || !from) return { ok: false, reason: 'Армия или страна не найдена' };
+  if (army.moving) return { ok: false, reason: 'Армия уже в пути' };
+  if (state.time < (army.readyAt ?? 0)) {
+    return { ok: false, reason: 'Дивизии ещё не готовы к новому приказу' };
+  }
+  if (army.divisions < 2) {
+    return { ok: false, reason: 'Нужно минимум 2 дивизии: одна остаётся в стране' };
+  }
 
   const adjacent = from.neighbors.includes(toId) || from.seaNeighbors.includes(toId);
-  if (!adjacent) return { ok: false, reason: 'Провинции не граничат' };
+  if (!adjacent) return { ok: false, reason: 'Страны не граничат' };
 
-  const amount = source.regiments - 1;
-  source.regiments = 1;
-  source.moved = true;
-  target.regiments += amount;
-  target.moved = true;
-
-  if (!silent && source.ownerId === state.playerId) {
-    addLog(state, `Переброшено ${amount} полк(а): ${from.name} → ${to.name}.`, 'move');
+  const targetOwnerId = state.territories[toId]?.ownerId;
+  if (hostile && targetOwnerId === army.ownerId) {
+    return { ok: false, reason: 'Это ваша страна — используйте переброску' };
+  }
+  if (!hostile && targetOwnerId !== army.ownerId) {
+    return { ok: false, reason: 'Страна принадлежит противнику' };
   }
 
-  refreshCountryStats(world, state, balance);
-  return { ok: true, amount };
+  const maxSend = army.divisions - 1;
+  const send = amount == null ? maxSend : Math.max(1, Math.min(maxSend, Math.floor(amount)));
+  if (send < 1) return { ok: false, reason: 'Некому выступать' };
+
+  const sea = !from.neighbors.includes(toId) && from.seaNeighbors.includes(toId);
+  army.divisions -= send;
+  army.readyAt = state.time + (balance.army?.cooldownMonths ?? 0.5);
+
+  const movingArmy = {
+    id: `army-${state.nextArmyId++}`,
+    ownerId: army.ownerId,
+    countryId: army.countryId,
+    divisions: send,
+    moving: { fromId: army.countryId, toId, progress: 0, sea },
+    readyAt: 0
+  };
+  state.armies.push(movingArmy);
+  refreshPowerStats(world, state, balance);
+
+  return {
+    ok: true,
+    armyId: movingArmy.id,
+    fromId: army.countryId,
+    toId,
+    amount: send,
+    sea,
+    hostile
+  };
 }
 
-export function attackProvince(world, state, fromId, toId, balance) {
-  if (state.status !== 'playing') return { ok: false, reason: 'Партия завершена' };
-  const from = world.provincesById.get(fromId);
-  const to = world.provincesById.get(toId);
-  const sourceBefore = state.provinces[fromId];
-  const targetBefore = state.provinces[toId];
-  if (!from || !to || !sourceBefore || !targetBefore) {
-    return { ok: false, reason: 'Провинция не найдена' };
+export function advanceTime(world, state, balance, dtMonths) {
+  if (state.status !== 'playing' || !Number.isFinite(dtMonths) || dtMonths <= 0) {
+    return { ok: false, events: [] };
   }
 
-  const attackerId = sourceBefore.ownerId;
-  const defenderId = targetBefore.ownerId;
-  const attacker = state.countries[attackerId];
-  const defender = state.countries[defenderId];
-  if (!attacker || !defender) return { ok: false, reason: 'Страна не найдена' };
+  const events = [];
+  let remaining = Math.min(dtMonths, 24);
 
-  const result = resolveAttack(world, state, fromId, toId, balance);
-  if (!result.ok) return result;
+  while (remaining > 0 && state.status === 'playing') {
+    const step = Math.min(remaining, SIMULATION_STEP);
+    state.time += step;
+    state.monthAccumulator += step;
 
-  const capital = world.countriesById.get(defenderId)?.capitalProvinceId === toId;
-  if (capital) defender.capitalLost = true;
-
-  refreshCountryStats(world, state, balance);
-
-  const playerInvolved = attackerId === state.playerId || defenderId === state.playerId;
-  const defenderName = world.countriesById.get(defenderId)?.name ?? defenderId;
-  const attackerName = world.countriesById.get(attackerId)?.name ?? attackerId;
-
-  if (result.captured) {
-    const prefix = attackerId === state.playerId
-      ? 'Вы захватили'
-      : defenderId === state.playerId
-        ? 'Потеря провинции'
-        : null;
-
-    if (prefix === 'Вы захватили') {
-      addLog(state, `Вы захватили ${to.name}${capital ? ' — столицу противника' : ''}.`, 'capture');
-    } else if (prefix === 'Потеря провинции') {
-      addLog(state, `Потеряна провинция ${to.name}: противник — ${attackerName}.`, 'loss');
-    } else if (capital || defender.provinceCount === 0) {
-      addLog(state, `${attackerName} занял ${to.name}${capital ? ' — столицу' : ''}.`, 'capture');
+    const arrivals = [];
+    for (const army of state.armies) {
+      if (!army.moving) continue;
+      const duration = army.moving.sea
+        ? (balance.army?.seaMoveMonths ?? 1.8)
+        : (balance.army?.moveMonths ?? 1);
+      army.moving.progress += step / Math.max(0.001, duration);
+      if (army.moving.progress >= 1) arrivals.push(army);
     }
 
-    if (defender.provinceCount === 0) {
-      defender.alive = false;
-      addLog(state, `${defenderName} выведена из войны.`, 'elimination');
+    for (const army of arrivals) {
+      if (state.status !== 'playing') break;
+      const event = arriveArmy(world, state, army, balance);
+      if (event) events.push(event);
     }
-  } else if (playerInvolved) {
-    const who = attackerId === state.playerId
-      ? `Ваша атака на ${to.name} отбита`
-      : `${attackerName} не смог взять ${to.name}`;
-    addLog(state, `${who}. Потери: ${result.attackerLoss} / ${result.defenderLoss} полков.`, 'battle');
+
+    while (state.monthAccumulator >= 1 - 1e-7 && state.status === 'playing') {
+      state.monthAccumulator = Math.max(0, state.monthAccumulator - 1);
+      const income = collectMonthlyIncome(world, state, balance);
+      for (const event of income.events) {
+        const power = state.powers[event.powerId];
+        const name = world.countriesById.get(event.powerId)?.name ?? event.powerId;
+        addLog(
+          state,
+          `${name}: не хватило денег на содержание — расформировано ${event.count} див.`,
+          'upkeep'
+        );
+        if (power) power.lastDisband = event.count;
+        events.push(event);
+      }
+
+      const ai = runAI(world, state, balance);
+      if (ai && (ai.attacks > 0 || ai.recruits > 0 || ai.moves > 0)) {
+        events.push({ type: 'ai', ...ai });
+      }
+
+      checkVictory(world, state, balance);
+    }
+
+    remaining -= step;
   }
+
+  return { ok: true, events };
+}
+
+function arriveArmy(world, state, army, balance) {
+  const move = army.moving;
+  if (!move) return null;
+  const from = world.countriesById.get(move.fromId);
+  const to = world.countriesById.get(move.toId);
+  if (!from || !to) {
+    army.moving = null;
+    return null;
+  }
+
+  const ownerId = army.ownerId;
+  const targetOwnerId = state.territories[move.toId]?.ownerId;
+  const cooldown = balance.army?.cooldownMonths ?? 0.5;
+
+  if (targetOwnerId === ownerId) {
+    const stationary = getStationaryArmy(state, move.toId, ownerId);
+    const divisions = army.divisions;
+    if (stationary) {
+      stationary.divisions += divisions;
+      stationary.readyAt = Math.max(stationary.readyAt ?? 0, state.time + cooldown);
+      removeArmy(state, army);
+    } else {
+      army.countryId = move.toId;
+      army.moving = null;
+      army.readyAt = state.time + cooldown;
+    }
+    refreshPowerStats(world, state, balance);
+    return {
+      type: 'move',
+      ownerId,
+      fromId: move.fromId,
+      toId: move.toId,
+      divisions
+    };
+  }
+
+  const defenders = getDefendingDivisions(state, move.toId);
+  const terrain = balance.terrainDefense[to.terrain] ?? 1;
+  const defenderPower = state.powers[targetOwnerId];
+  const attackerPower = state.powers[ownerId];
+  const playerInvolved = ownerId === state.playerId || targetOwnerId === state.playerId;
+
+  if (defenders === 0) {
+    const divisions = army.divisions;
+    captureCountry(world, state, army, move.toId, divisions, balance);
+    const event = {
+      type: 'capture',
+      attackerId: ownerId,
+      defenderId: targetOwnerId,
+      toId: move.toId,
+      divisions,
+      unopposed: true
+    };
+    if (playerInvolved) {
+      addLog(
+        state,
+        ownerId === state.playerId
+          ? `Вы заняли страну ${to.name} без боя.`
+          : `Потеряна страна ${to.name}: противник вошёл без боя.`,
+        ownerId === state.playerId ? 'capture' : 'loss'
+      );
+    }
+    if (defenderPower && defenderPower.countryCount === 0) {
+      addLog(state, `${world.countriesById.get(targetOwnerId)?.name ?? targetOwnerId} выведена из войны.`, 'elimination');
+      event.eliminated = targetOwnerId;
+    }
+    return event;
+  }
+
+  const result = resolveBattle(state, army.divisions, defenders, {
+    terrain,
+    sea: move.sea,
+    balance
+  });
 
   state.lastBattle = {
-    fromId,
-    toId,
+    fromId: move.fromId,
+    toId: move.toId,
+    attackerId: ownerId,
+    defenderId: targetOwnerId,
     ...result,
-    attackerId,
-    defenderId
+    sea: move.sea
   };
 
-  checkVictory(world, state, balance);
-  return result;
+  if (result.captured) {
+    captureCountry(world, state, army, move.toId, result.attackerSurvivors, balance);
+    const event = {
+      type: 'capture',
+      attackerId: ownerId,
+      defenderId: targetOwnerId,
+      toId: move.toId,
+      divisions: result.attackerSurvivors,
+      ...result
+    };
+    if (playerInvolved) {
+      addLog(
+        state,
+        ownerId === state.playerId
+          ? `Вы захватили страну ${to.name}. Потери: ${result.attackerLoss} / ${result.defenderLoss} див.`
+          : `Потеряна страна ${to.name}. Потери: ${result.attackerLoss} / ${result.defenderLoss} див.`,
+        ownerId === state.playerId ? 'capture' : 'loss'
+      );
+    }
+    if (defenderPower && defenderPower.countryCount === 0) {
+      addLog(state, `${world.countriesById.get(targetOwnerId)?.name ?? targetOwnerId} выведена из войны.`, 'elimination');
+      event.eliminated = targetOwnerId;
+    }
+    return event;
+  }
+
+  // Атака отбита: выжившие возвращаются в исходную страну.
+  const defenderArmy = getDefenderArmy(state, move.toId);
+  if (defenderArmy) {
+    defenderArmy.divisions = result.defenderSurvivors;
+    defenderArmy.readyAt = state.time + cooldown;
+    removeOtherDefenderArmies(state, move.toId, defenderArmy);
+  }
+  const originArmy = getStationaryArmy(state, move.fromId, ownerId);
+  if (result.attackerSurvivors === 0) {
+    removeArmy(state, army);
+  } else if (originArmy && originArmy !== army) {
+    originArmy.divisions += result.attackerSurvivors;
+    originArmy.readyAt = state.time + cooldown;
+    removeArmy(state, army);
+  } else {
+    army.countryId = move.fromId;
+    army.moving = null;
+    army.divisions = result.attackerSurvivors;
+    army.readyAt = state.time + cooldown;
+  }
+  refreshPowerStats(world, state, balance);
+
+  if (playerInvolved) {
+    addLog(
+      state,
+      ownerId === state.playerId
+        ? `Атака на страну ${to.name} отбита. Потери: ${result.attackerLoss} / ${result.defenderLoss} див.`
+        : `${world.countriesById.get(ownerId)?.name ?? ownerId} не смог взять страну ${to.name}.`,
+      'battle'
+    );
+  }
+
+  return {
+    type: 'battle',
+    attackerId: ownerId,
+    defenderId: targetOwnerId,
+    fromId: move.fromId,
+    toId: move.toId,
+    ...result
+  };
 }
 
-export function runAITurn(world, state, balance) {
-  const summary = { attacks: 0, captures: 0, eliminations: 0, reinforcements: 0, recruits: 0 };
+function captureCountry(world, state, army, countryId, divisions, balance) {
+  const defenderId = state.territories[countryId]?.ownerId;
+  state.territories[countryId].ownerId = army.ownerId;
 
-  for (const country of Object.values(state.countries)) {
-    if (!country.ai || !country.alive) continue;
-    if (state.status !== 'playing') break;
+  // Все войска прежнего владельца в стране уничтожены.
+  state.armies = state.armies.filter(
+    (item) => !(item.countryId === countryId && item.ownerId === defenderId && !item.moving)
+  );
 
-    const owned = getOwnedProvinceIds(state, country.id);
+  const existing = getStationaryArmy(state, countryId, army.ownerId);
+  if (existing && existing !== army) {
+    existing.divisions += divisions;
+    existing.readyAt = state.time + (balance.army?.cooldownMonths ?? 0.5);
+    removeArmy(state, army);
+  } else {
+    army.countryId = countryId;
+    army.moving = null;
+    army.divisions = divisions;
+    army.readyAt = state.time + (balance.army?.cooldownMonths ?? 0.5);
+  }
+
+  refreshPowerStats(world, state, balance);
+  checkVictory(world, state, balance);
+}
+
+function getDefenderArmy(state, countryId) {
+  const ownerId = state.territories[countryId]?.ownerId;
+  let best = null;
+  for (const army of state.armies) {
+    if (army.moving || army.countryId !== countryId || army.ownerId !== ownerId) continue;
+    if (!best || army.divisions > best.divisions) best = army;
+  }
+  return best;
+}
+
+function removeOtherDefenderArmies(state, countryId, keep) {
+  state.armies = state.armies.filter(
+    (army) =>
+      army === keep ||
+      army.moving ||
+      army.countryId !== countryId
+  );
+}
+
+function removeArmy(state, army) {
+  const index = state.armies.indexOf(army);
+  if (index >= 0) state.armies.splice(index, 1);
+}
+
+export function runAI(world, state, balance) {
+  const summary = { attacks: 0, captures: 0, eliminations: 0, recruits: 0, moves: 0 };
+
+  for (const power of Object.values(state.powers)) {
+    if (!power.ai || !power.alive || state.status !== 'playing') continue;
+
+    const owned = getOwnedCountryIds(state, power.id);
     if (owned.length === 0) continue;
-
-    const border = owned.filter((id) => hasEnemyNeighbor(world, state, id, country.id));
+    const border = owned.filter((countryId) => hasEnemyNeighbor(world, state, countryId, power.id));
     if (border.length === 0) continue;
 
-    // Найм: крупные страны могут позволить себе больше пополнений за ход.
-    const recruitAttempts = Math.min(4, 1 + Math.floor(country.income / 50));
+    const recruitAttempts = Math.min(4, 1 + Math.floor(power.income / 40));
     for (let attempt = 0; attempt < recruitAttempts; attempt += 1) {
-      if (country.treasury < balance.economy.recruitCost) break;
-      if (country.manpower < balance.economy.recruitManpower) break;
+      if (power.manpower < (balance.economy.divisionManpower ?? 20)) break;
+      if (power.equipment < (balance.economy.divisionEquipment ?? 15)) break;
       if (!chance(state, 0.65)) continue;
-      const target = chooseRecruitProvince(world, state, country, border);
-      if (target) {
-        const result = recruit(world, state, target, balance);
-        if (result.ok) summary.recruits += 1;
+      const target = chooseRecruitCountry(state, power, border);
+      if (target && recruitDivision(world, state, target, balance).ok) {
+        summary.recruits += 1;
       }
     }
 
-    if (state.turn <= 1) continue;
-
-    const aggression = AGGRESSION[country.aiProfile] ?? AGGRESSION.opportunist;
-    const maxAttacks = Math.min(4, 1 + Math.floor(owned.length / 4));
+    const aggression = AGGRESSION[power.aiProfile] ?? AGGRESSION.opportunist;
+    const maxAttacks = Math.min(2, 1 + Math.floor(owned.length / 6));
     let attacks = 0;
+
     for (let slot = 0; slot < maxAttacks && state.status === 'playing'; slot += 1) {
-      const candidates = collectAIAttackCandidates(world, state, country, owned, balance);
+      const candidates = collectAIAttackCandidates(world, state, power, balance);
       candidates.sort((a, b) => b.score - a.score);
       const best = candidates[0];
       if (!best || best.score < 0.9 || !chance(state, aggression)) break;
 
-      const result = attackProvince(world, state, best.fromId, best.toId, balance);
+      const result = orderAttack(world, state, best.armyId, best.toId, balance);
       if (!result.ok) break;
       attacks += 1;
       summary.attacks += 1;
-      if (result.captured) summary.captures += 1;
     }
 
     if (attacks === 0) {
-      const reinforced = reinforce(world, state, country, border, balance);
-      if (reinforced) summary.reinforcements += 1;
-    }
-
-    if (state.countries[state.playerId]?.provinceCount === 0) {
-      checkVictory(world, state, balance);
-      break;
+      const moved = reinforce(world, state, power, border, balance);
+      if (moved) summary.moves += 1;
     }
   }
 
-  if (summary.attacks > 0 || summary.captures > 0) {
-    addLog(
-      state,
-      `Ход ИИ: атак — ${summary.attacks}, захвачено провинций — ${summary.captures}.`,
-      'ai'
-    );
+  if (summary.attacks > 0 && Math.floor(state.time) % 3 === 0) {
+    addLog(state, `ИИ: приказов на атаку — ${summary.attacks}.`, 'ai');
   }
 
   return summary;
 }
 
-export function endTurn(world, state, balance) {
-  if (state.status !== 'playing') {
-    return { ok: false, reason: 'Партия завершена', summary: null };
+function collectAIAttackCandidates(world, state, power, balance) {
+  const candidates = [];
+  for (const army of state.armies) {
+    if (army.ownerId !== power.id || army.moving || army.divisions < 2) continue;
+    if (state.time < (army.readyAt ?? 0)) continue;
+
+    const from = world.countriesById.get(army.countryId);
+    if (!from) continue;
+
+    for (const toId of [...from.neighbors, ...from.seaNeighbors]) {
+      if (state.territories[toId]?.ownerId === power.id) continue;
+      const to = world.countriesById.get(toId);
+      if (!to) continue;
+
+      const defenders = getDefendingDivisions(state, toId);
+      const attackers = army.divisions - 1;
+      const sea = !from.neighbors.includes(toId);
+      const attackPower = attackers * balance.combat.attackPower *
+        (sea ? 1 - balance.combat.seaAttackPenalty : 1);
+      const terrain = balance.terrainDefense[to.terrain] ?? 1;
+      const defensePower = Math.max(1, (defenders + 1) * balance.combat.defensePower * terrain);
+      candidates.push({ armyId: army.id, toId, score: attackPower / defensePower, sea });
+    }
   }
+  return candidates;
+}
 
-  const ai = runAITurn(world, state, balance);
-  collectIncome(world, state, balance);
-  state.turn += 1;
+function chooseRecruitCountry(state, power, border) {
+  const sorted = [...border].sort((a, b) => {
+    const armyA = getStationaryArmy(state, a, power.id);
+    const armyB = getStationaryArmy(state, b, power.id);
+    return (armyA?.divisions ?? 0) - (armyB?.divisions ?? 0);
+  });
+  return sorted[0] ?? null;
+}
 
-  for (const province of Object.values(state.provinces)) {
-    province.moved = false;
+function reinforce(world, state, power, border, balance) {
+  for (const targetId of border) {
+    const targetArmy = getStationaryArmy(state, targetId, power.id);
+    if (targetArmy && targetArmy.divisions > 1) continue;
+
+    const targetCountry = world.countriesById.get(targetId);
+    if (!targetCountry) continue;
+
+    for (const neighborId of [...targetCountry.neighbors, ...targetCountry.seaNeighbors]) {
+      if (state.territories[neighborId]?.ownerId !== power.id) continue;
+      const sourceArmy = getStationaryArmy(state, neighborId, power.id);
+      if (!sourceArmy || sourceArmy.moving || sourceArmy.divisions < 3) continue;
+      if (state.time < (sourceArmy.readyAt ?? 0)) continue;
+
+      const result = orderMove(world, state, sourceArmy.id, targetId, balance, { amount: 1 });
+      if (result.ok) return true;
+    }
   }
-
-  refreshCountryStats(world, state, balance);
-  checkVictory(world, state, balance);
-  return { ok: true, ai, summary: ai };
+  return false;
 }
 
 export function checkVictory(world, state, balance) {
   if (state.status !== 'playing') return state.status;
+  refreshPowerStats(world, state, balance);
 
-  refreshCountryStats(world, state, balance);
-  const player = state.countries[state.playerId];
-
-  if (!player || player.provinceCount === 0) {
+  const player = state.powers[state.playerId];
+  if (!player || player.countryCount === 0) {
     state.status = 'lost';
-    addLog(state, 'Ваша страна потеряла все провинции. Кампания окончена.', 'result');
+    state.speed = 0;
+    addLog(state, 'Ваша держава потеряла все страны. Кампания окончена.', 'result');
     return state.status;
   }
 
   if (state.stats.playerShare >= balance.victoryShare) {
     state.status = 'won';
+    state.speed = 0;
     addLog(
       state,
-      `Победа: под вашим контролем ${Math.round(state.stats.playerShare * 100)}% провинций мира.`,
+      `Победа: под вашим контролем ${Math.round(state.stats.playerShare * 100)}% стран мира.`,
       'result'
     );
     return state.status;
@@ -287,6 +597,7 @@ export function checkVictory(world, state, balance) {
     state.stats.leaderShare >= balance.aiVictoryShare
   ) {
     state.status = 'lost';
+    state.speed = 0;
     const leader = world.countriesById.get(state.stats.leaderId);
     addLog(
       state,
@@ -300,7 +611,12 @@ export function checkVictory(world, state, balance) {
 }
 
 export function addLog(state, text, kind = 'info') {
-  state.log.push({ turn: state.turn, text, kind });
+  state.log.push({
+    time: Number(state.time.toFixed(2)),
+    turn: Math.max(1, Math.ceil(state.time)),
+    text,
+    kind
+  });
   if (state.log.length > LOG_LIMIT) state.log.splice(0, state.log.length - LOG_LIMIT);
 }
 
@@ -309,66 +625,4 @@ export function profileFor(countryId) {
   if (hash < 33) return 'aggressive';
   if (hash < 72) return 'opportunist';
   return 'defensive';
-}
-
-function collectAIAttackCandidates(world, state, country, owned, balance) {
-  const candidates = [];
-  for (const fromId of owned) {
-    const source = state.provinces[fromId];
-    if (source.moved || source.regiments < 3) continue;
-    const from = world.provincesById.get(fromId);
-    if (!from) continue;
-
-    for (const toId of [...from.neighbors, ...from.seaNeighbors]) {
-      const target = state.provinces[toId];
-      if (!target || target.ownerId === country.id) continue;
-      const check = canAttack(world, state, fromId, toId, balance);
-      if (!check.ok) continue;
-
-      const targetStatic = world.provincesById.get(toId);
-      const defenders = target.regiments;
-      const attackers = source.regiments - 1;
-      const attackPower = attackers * balance.combat.attackPower *
-        (check.sea ? 1 - balance.combat.seaAttackPenalty : 1);
-      const terrain = balance.terrainDefense[targetStatic.terrain] ?? 1;
-      const capital = targetStatic.isCapital ? 1 + balance.combat.capitalDefenseBonus : 1;
-      const defensePower = Math.max(1, (defenders + 1) * balance.combat.defensePower * terrain * capital);
-      candidates.push({ fromId, toId, score: attackPower / defensePower, sea: check.sea });
-    }
-  }
-  return candidates;
-}
-
-function chooseRecruitProvince(world, state, country, border) {
-  const capitalId = world.countriesById.get(country.id)?.capitalProvinceId;
-  const capital = border.find((id) => id === capitalId);
-  if (capital && state.provinces[capital].regiments <= 2) return capital;
-
-  const sorted = [...border].sort(
-    (a, b) => state.provinces[a].regiments - state.provinces[b].regiments
-  );
-  return sorted[0] ?? null;
-}
-
-function reinforce(world, state, country, border, balance) {
-  for (const targetId of border) {
-    const target = state.provinces[targetId];
-    if (target.regiments > 2) continue;
-    const province = world.provincesById.get(targetId);
-    if (!province) continue;
-
-    for (const neighborId of [...province.neighbors, ...province.seaNeighbors]) {
-      const neighbor = state.provinces[neighborId];
-      if (!neighbor || neighbor.ownerId !== country.id) continue;
-      if (neighbor.moved || neighbor.regiments < 3) continue;
-
-      neighbor.regiments -= 1;
-      neighbor.moved = true;
-      target.regiments += 1;
-      target.moved = true;
-      refreshCountryStats(world, state, balance);
-      return true;
-    }
-  }
-  return false;
 }

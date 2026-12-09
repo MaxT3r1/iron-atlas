@@ -1,31 +1,28 @@
-// Загрузка мира M1: геометрия провинций, справочники и баланс.
+// Загрузка мира: геометрия стран, соседство, города и баланс.
 
 import { WORLD_URLS } from '../config.js';
 import { projectLonLat, projectRing } from './projection.js';
 import { boundsOfRing, mergeBounds } from './geometry.js';
 
 export async function loadWorld() {
-  const [geo, provinces, countries, cities, balance] = await Promise.all([
-    fetchJson(WORLD_URLS.provincesGeo, 'геометрию провинций'),
-    fetchJson(WORLD_URLS.provinces, 'справочник провинций'),
+  const [geo, countries, cities, balance] = await Promise.all([
+    fetchJson(WORLD_URLS.countriesGeo, 'геометрию стран'),
     fetchJson(WORLD_URLS.countries, 'справочник стран'),
     fetchJson(WORLD_URLS.cities, 'справочник городов'),
     fetchJson(WORLD_URLS.balance, 'баланс')
   ]);
 
-  if (!Array.isArray(geo?.features)) throw new Error('Файл провинций повреждён: нет features');
-  if (!Array.isArray(provinces)) throw new Error('Справочник провинций пуст');
+  if (!Array.isArray(geo?.features)) throw new Error('Файл стран повреждён: нет features');
   if (!Array.isArray(countries)) throw new Error('Справочник стран пуст');
   if (!Array.isArray(cities)) throw new Error('Справочник городов пуст');
 
   const countriesById = new Map(countries.map((country) => [country.id, country]));
-  const provincesById = new Map(provinces.map((province) => [province.id, province]));
   const features = [];
   let worldBounds = null;
 
   for (const feature of geo.features) {
     const id = feature.properties?.id;
-    const meta = provincesById.get(id);
+    const meta = countriesById.get(id);
     if (!meta || !feature.geometry) continue;
 
     const polygons = geometryPolygons(feature.geometry);
@@ -47,25 +44,33 @@ export async function loadWorld() {
 
     if (prepared.length === 0 || !featureBounds) continue;
 
-    const [centerX, centerY] = projectLonLat(meta.center[0], meta.center[1]);
-    const country = countriesById.get(meta.countryId);
+    let centerWorld;
+    if (Array.isArray(meta.capital)) {
+      const [centerX, centerY] = projectLonLat(meta.capital[0], meta.capital[1]);
+      centerWorld = { x: centerX, y: centerY };
+    } else {
+      centerWorld = {
+        x: (featureBounds.minX + featureBounds.maxX) / 2,
+        y: (featureBounds.minY + featureBounds.maxY) / 2
+      };
+    }
 
     features.push({
       ...meta,
-      country,
-      color: country?.color ?? '#4d533f',
+      country: meta,
+      color: meta.color,
       polys: prepared,
       bbox: featureBounds,
-      centerWorld: { x: centerX, y: centerY },
+      centerWorld,
       path: buildPath(prepared)
     });
 
     worldBounds = mergeBounds(worldBounds, featureBounds);
   }
 
-  if (features.length === 0) throw new Error('На карте нет провинций');
+  if (features.length === 0) throw new Error('На карте нет стран');
 
-  // Крупные провинции рисуем первыми, мелкие — поверх и первыми в хит-тесте.
+  // Крупные страны рисуем первыми, мелкие — поверх и первыми в хит-тесте.
   features.sort((a, b) => boundsSize(b.bbox) - boundsSize(a.bbox));
 
   const preparedCities = cities
@@ -81,11 +86,9 @@ export async function loadWorld() {
     bounds: worldBounds,
     countries,
     countriesById,
-    provinces,
-    provincesById,
     cities: preparedCities,
     balance,
-    totalProvinces: features.length
+    totalCountries: features.length
   };
 }
 

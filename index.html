@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="IRON ATLAS — пошаговая военная стратегия на карте мира в браузере.">
+  <meta name="description" content="IRON ATLAS — военная стратегия реального времени на карте мира в браузере.">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'">
   <title>IRON ATLAS — глобальная кампания</title>
   <link rel="icon" href="data:,">
@@ -19,7 +19,7 @@
           <span class="brand-mark" aria-hidden="true"></span>
           <div class="brand-text">
             <h1>IRON ATLAS</h1>
-            <p>глобальная кампания · M1</p>
+            <p>глобальная кампания · реальное время</p>
           </div>
         </div>
 
@@ -47,14 +47,23 @@
             <b id="hud-manpower">—</b>
           </div>
           <div class="resource">
-            <span>Ход</span>
+            <span>Снаряжение</span>
+            <b id="hud-equipment">—</b>
+          </div>
+          <div class="resource resource-time">
+            <span>Время</span>
             <b id="hud-turn">—</b>
           </div>
-          <div class="resource resource-provinces">
-            <span>Провинции</span>
-            <b><span id="hud-provinces">—</span> <small id="hud-share"></small></b>
+          <div class="resource resource-countries">
+            <span>Страны</span>
+            <b><span id="hud-countries">—</span> <small id="hud-share"></small></b>
           </div>
-          <button id="end-turn" class="button button-primary end-turn" type="button">Завершить ход</button>
+          <div class="time-controls" role="group" aria-label="Скорость времени">
+            <button id="time-pause" class="speed-button" type="button" title="Пауза (Space)" aria-label="Пауза">⏸</button>
+            <button id="speed-1" class="speed-button is-active" type="button" title="Скорость 1x" aria-label="Скорость 1x">1×</button>
+            <button id="speed-2" class="speed-button" type="button" title="Скорость 2x" aria-label="Скорость 2x">2×</button>
+            <button id="speed-4" class="speed-button" type="button" title="Скорость 4x" aria-label="Скорость 4x">4×</button>
+          </div>
           <button id="menu-button" class="icon-button" type="button" title="Меню кампании" aria-label="Меню кампании">☰</button>
         </div>
       </header>
@@ -64,14 +73,14 @@
           <span id="province-owner-swatch" class="country-swatch"></span>
           <div class="province-head-text">
             <div id="province-owner" class="eyebrow">Карта мира</div>
-            <h2 id="province-name">Выберите провинцию</h2>
+            <h2 id="province-name">Выберите страну</h2>
           </div>
         </div>
-        <p id="province-meta" class="province-meta">Клик по провинции — досье и приказы.</p>
+        <p id="province-meta" class="province-meta">Клик по стране — досье и приказы.</p>
 
         <dl class="province-stats">
           <div>
-            <dt>Гарнизон</dt>
+            <dt>Дивизии</dt>
             <dd id="province-regiments">—</dd>
           </div>
           <div>
@@ -90,7 +99,7 @@
 
         <div class="province-actions">
           <button id="action-recruit" class="action-button action-recruit" type="button" disabled>
-            Нанять полк <small id="recruit-cost">—</small>
+            Создать дивизию <small id="recruit-cost">—</small>
           </button>
           <div class="action-row">
             <button id="action-move" class="action-button" type="button" disabled>Перебросить</button>
@@ -98,7 +107,7 @@
           </div>
         </div>
 
-        <p id="province-hint" class="province-hint">Выберите свою провинцию, чтобы нанимать и наступать.</p>
+        <p id="province-hint" class="province-hint">Выберите свою страну, чтобы создавать дивизии и наступать.</p>
       </aside>
 
       <aside id="log-panel" class="log-panel" aria-live="polite">
@@ -118,10 +127,10 @@
         <span><kbd>Клик</kbd> выбрать</span>
         <span><kbd>Драг</kbd> панорама</span>
         <span><kbd>Колесо</kbd> зум</span>
-        <span><kbd>Space</kbd> ход</span>
+        <span><kbd>Space</kbd> пауза</span>
         <span><kbd>Esc</kbd> отмена</span>
         <span><kbd>R</kbd> сброс вида</span>
-        <span class="credit">Natural Earth · IRON ATLAS M1</span>
+        <span class="credit">Natural Earth · IRON ATLAS</span>
       </footer>
     </div>
 
@@ -135,19 +144,19 @@
             <span class="brand-mark" aria-hidden="true"></span>
             <div class="brand-text">
               <h1>IRON ATLAS</h1>
-              <p>глобальная кампания · M1</p>
+              <p>глобальная кампания · реальное время</p>
             </div>
           </div>
 
           <div class="start-copy">
-            <p class="start-kicker">Пошаговая стратегия на карте мира</p>
+            <p class="start-kicker">Стратегия реального времени на карте мира</p>
             <h2>Мир ждёт<br><em>нового порядка</em></h2>
-            <p class="start-lead">Выберите державу, нанимайте полки и перекраивайте границы. Победа — контроль над четвертью провинций мира.</p>
+            <p class="start-lead">Выберите державу, создавайте дивизии и перекраивайте границы. Время идёт само — ускоряйте его или ставьте на паузу. Победа — контроль над четвертью стран мира.</p>
           </div>
 
           <ul class="start-facts">
-            <li><b id="fact-provinces">418</b><span>провинций</span></li>
-            <li><b id="fact-countries">241</b><span>стран</span></li>
+            <li><b id="fact-countries">241</b><span>держава</span></li>
+            <li><b id="fact-cities">492</b><span>города</span></li>
             <li><b id="fact-victory">25%</b><span>мира для победы</span></li>
           </ul>
 
@@ -159,7 +168,7 @@
 
           <p id="start-save-note" class="start-save-note"></p>
           <p id="map-stats" class="start-map-stats">—</p>
-          <p class="start-disclaimer">Полностью изолированные островные государства в M1 не участвуют: без флота до них не добраться.</p>
+          <p class="start-disclaimer">Полностью изолированные островные государства не участвуют: без флота до них не добраться.</p>
         </section>
 
         <section class="start-picker">

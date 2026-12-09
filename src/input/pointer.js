@@ -14,7 +14,7 @@ export function setupInput({
   hud,
   onSelect,
   onCancel,
-  onEndTurn,
+  onTogglePause,
   onReset
 }) {
   let hoveredId = null;
@@ -149,7 +149,6 @@ export function setupInput({
     if (
       target instanceof HTMLInputElement ||
       target instanceof HTMLTextAreaElement ||
-      target instanceof HTMLButtonElement ||
       target instanceof HTMLSelectElement
     ) {
       return;
@@ -182,7 +181,7 @@ export function setupInput({
         camera.panBy(0, -KEYBOARD_PAN);
         break;
       case 'Space':
-        onEndTurn?.();
+        onTogglePause?.();
         break;
       case 'Escape':
         onCancel?.();

@@ -1,4 +1,4 @@
-// Отрисовка карты провинций: владельцы, армии, цели приказов и столицы.
+// Отрисовка карты стран: владельцы, армии-дивизии, приказы и города.
 
 import { CONFIG } from '../config.js';
 import { projectLonLat } from '../map/projection.js';
@@ -91,7 +91,6 @@ export class Renderer {
 
     this.drawGraticule();
 
-    // Заливка провинций по текущему владельцу.
     for (const feature of features) {
       const owner = this.ownerOf(feature);
       ctx.fillStyle = owner?.color ?? feature.color;
@@ -102,15 +101,14 @@ export class Renderer {
     if (playerId) {
       ctx.fillStyle = CONFIG.colors.playerTint;
       for (const feature of features) {
-        if (game.provinces[feature.id]?.ownerId === playerId) ctx.fill(feature.path);
+        if (game.territories[feature.id]?.ownerId === playerId) ctx.fill(feature.path);
       }
     }
 
     if (this.state.previewCountryId) {
-      ctx.fillStyle = 'rgba(255, 209, 102, 0.2)';
-      for (const feature of features) {
-        if (feature.countryId === this.state.previewCountryId) ctx.fill(feature.path);
-      }
+      ctx.fillStyle = 'rgba(255, 209, 102, 0.24)';
+      const preview = this.featureById.get(this.state.previewCountryId);
+      if (preview) ctx.fill(preview.path);
     }
 
     if (this.state.hoverId && this.state.hoverId !== selectedId) {
@@ -130,7 +128,7 @@ export class Renderer {
       ctx.strokeStyle = 'rgba(255, 209, 102, 0.55)';
       ctx.lineWidth = 1.1 / zoom;
       for (const feature of features) {
-        if (game.provinces[feature.id]?.ownerId === playerId) ctx.stroke(feature.path);
+        if (game.territories[feature.id]?.ownerId === playerId) ctx.stroke(feature.path);
       }
     }
 
@@ -171,20 +169,22 @@ export class Renderer {
     }
 
     if (game) this.drawArmies(game);
-
-    if (this.state.previewCountryId && !game) {
-      // На стартовом экране достаточно подсветки страны, без армий.
-    }
   }
 
-  // Крупные города мира — жёлтые точки поверх карты. Размер зависит от
-  // населения и слегка растёт при приближении, но остаётся экранным, чтобы
-  // точки не превращались в кляксы на больших зумах.
+  ownerOf(feature) {
+    const game = this.state.game;
+    const dynamic = game?.territories[feature.id];
+    if (!dynamic) return feature.country;
+    return this.world.countriesById.get(dynamic.ownerId) ?? feature.country;
+  }
+
+  // Жёлтые точки крупных городов. Размер зависит от населения и зума,
+  // но остаётся экранным, чтобы точки не превращались в кляксы.
   drawCities() {
     if (this.cities.length === 0) return;
     const { ctx, camera } = this;
     const dpr = this.pixelRatio;
-    const zoomScale = Math.min(1.9, Math.max(0.9, camera.zoom / Math.max(0.0001, camera.fitZoom)));
+    const zoomScale = Math.min(1.9, Math.max(0.9, camera.zoom / Math.max(0.0001, camera.initialFitZoom)));
 
     ctx.save();
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -216,18 +216,11 @@ export class Renderer {
     ctx.restore();
   }
 
-  ownerOf(feature) {
-    const game = this.state.game;
-    const dynamic = game?.provinces[feature.id];
-    if (!dynamic) return feature.country;
-    return this.world.countriesById.get(dynamic.ownerId) ?? feature.country;
-  }
-
   drawArmies(game) {
     const { ctx, camera } = this;
     const dpr = this.pixelRatio;
     const zoom = camera.zoom;
-    const showAll = zoom >= camera.fitZoom * CONFIG.badges.showAllAtZoomFactor;
+    const showAll = zoom >= camera.initialFitZoom * CONFIG.badges.showAllAtZoomFactor;
     const selectedId = this.state.selectedId;
     const hoverId = this.state.hoverId;
     const sourceId = this.state.sourceId;
@@ -240,11 +233,13 @@ export class Renderer {
     ctx.textBaseline = 'middle';
     ctx.font = '600 10px "Segoe UI", system-ui, sans-serif';
 
-    for (const feature of this.features) {
-      const dynamic = game.provinces[feature.id];
-      if (!dynamic) continue;
+    // Стоящие гарнизоны.
+    for (const army of game.armies) {
+      if (army.moving || army.divisions <= 0) continue;
+      const feature = this.featureById.get(army.countryId);
+      if (!feature) continue;
 
-      const isPlayer = dynamic.ownerId === playerId;
+      const isPlayer = army.ownerId === playerId;
       const highlighted =
         feature.id === selectedId ||
         feature.id === hoverId ||
@@ -257,38 +252,73 @@ export class Renderer {
         continue;
       }
 
-      const owner = this.world.countriesById.get(dynamic.ownerId);
+      const owner = this.world.countriesById.get(army.ownerId);
       const color = isPlayer ? PLAYER_GOLD : (owner?.color ?? '#dce6f1');
-      const radius = highlighted ? 11 : 9.5;
-      ctx.globalAlpha = dynamic.moved && !highlighted ? 0.58 : 1;
-
-      ctx.beginPath();
-      ctx.arc(point.x, point.y, radius, 0, Math.PI * 2);
-      ctx.fillStyle = CONFIG.colors.badge;
-      ctx.fill();
-      ctx.lineWidth = isPlayer ? 1.8 : 1.3;
-      ctx.strokeStyle = color;
-      ctx.stroke();
-
-      ctx.fillStyle = CONFIG.colors.badgeText;
-      ctx.fillText(String(dynamic.regiments), point.x, point.y + 0.5);
-
-      if (feature.isCapital) {
-        ctx.globalAlpha = dynamic.moved && !highlighted ? 0.58 : 1;
-        ctx.fillStyle = PLAYER_GOLD;
-        const starY = point.y - radius - 6;
-        ctx.beginPath();
-        ctx.moveTo(point.x, starY - 4);
-        ctx.lineTo(point.x + 2.2, starY);
-        ctx.lineTo(point.x, starY + 4);
-        ctx.lineTo(point.x - 2.2, starY);
-        ctx.closePath();
-        ctx.fill();
-      }
+      const resting = army.readyAt > game.time;
+      this.drawArmyBadge(point, army.divisions, color, highlighted, resting && !highlighted);
     }
 
-    ctx.globalAlpha = 1;
+    // Армии в пути.
+    for (const army of game.armies) {
+      if (!army.moving || army.divisions <= 0) continue;
+      const from = this.featureById.get(army.moving.fromId);
+      const to = this.featureById.get(army.moving.toId);
+      if (!from || !to) continue;
+
+      const isPlayer = army.ownerId === playerId;
+      const highlighted =
+        army.moving.fromId === selectedId ||
+        army.moving.toId === selectedId ||
+        army.moving.fromId === hoverId ||
+        targets.has(army.moving.toId);
+      if (!showAll && !isPlayer && !highlighted) continue;
+
+      const a = camera.worldToScreen(from.centerWorld.x, from.centerWorld.y);
+      const b = camera.worldToScreen(to.centerWorld.x, to.centerWorld.y);
+      if (Math.abs(b.x - a.x) > camera.width * 0.7) continue;
+
+      const t = Math.max(0, Math.min(1, army.moving.progress));
+      const point = { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t };
+      if (point.x < -30 || point.y < -30 || point.x > camera.width + 30 || point.y > camera.height + 30) {
+        continue;
+      }
+
+      const owner = this.world.countriesById.get(army.ownerId);
+      const color = isPlayer ? PLAYER_GOLD : (owner?.color ?? '#dce6f1');
+
+      ctx.save();
+      ctx.setLineDash([5, 7]);
+      ctx.lineWidth = 1.2;
+      ctx.globalAlpha = 0.45;
+      ctx.strokeStyle = color;
+      ctx.beginPath();
+      ctx.moveTo(a.x, a.y);
+      ctx.lineTo(b.x, b.y);
+      ctx.stroke();
+      ctx.restore();
+
+      this.drawArmyBadge(point, army.divisions, color, highlighted, false);
+    }
+
     ctx.restore();
+  }
+
+  drawArmyBadge(point, divisions, color, highlighted, dimmed) {
+    const { ctx } = this;
+    const radius = highlighted ? 11 : 9.5;
+    ctx.globalAlpha = dimmed ? 0.55 : 1;
+
+    ctx.beginPath();
+    ctx.arc(point.x, point.y, radius, 0, Math.PI * 2);
+    ctx.fillStyle = CONFIG.colors.badge;
+    ctx.fill();
+    ctx.lineWidth = highlighted ? 1.8 : 1.3;
+    ctx.strokeStyle = color;
+    ctx.stroke();
+
+    ctx.fillStyle = CONFIG.colors.badgeText;
+    ctx.fillText(String(divisions), point.x, point.y + 0.5);
+    ctx.globalAlpha = 1;
   }
 
   drawSeaRoutes(source, targets) {
@@ -310,7 +340,6 @@ export class Renderer {
       const target = this.featureById.get(targetId);
       if (!target) continue;
       const b = camera.worldToScreen(target.centerWorld.x, target.centerWorld.y);
-      // Не рисуем линию через весь мир, если провинции на разных краях карты.
       if (Math.abs(b.x - a.x) > camera.width * 0.7) continue;
       ctx.beginPath();
       ctx.moveTo(a.x, a.y);

@@ -6,93 +6,73 @@ const read = (name) =>
   JSON.parse(fs.readFileSync(new URL(`../data/world/${name}`, import.meta.url), 'utf8'));
 
 const countries = read('countries.json');
-const provinces = read('provinces.json');
-const geo = read('provinces.geojson');
+const geo = read('countries.geojson');
 const cities = read('cities.json');
 
 const countryById = new Map(countries.map((country) => [country.id, country]));
-const provinceById = new Map(provinces.map((province) => [province.id, province]));
 const geometryById = new Map(
   geo.features.map((feature) => [feature.properties.id, feature.geometry])
 );
 
-test('набор мира: 241 страна и не менее 400 провинций', () => {
+test('набор мира: 241 страна и геометрия для каждой', () => {
   assert.equal(countries.length, 241);
-  assert.ok(provinces.length >= 400, `провинций: ${provinces.length}`);
+  assert.equal(geo.features.length, 241);
   assert.equal(countryById.size, countries.length);
-  assert.equal(provinceById.size, provinces.length);
-});
-
-test('у каждой провинции есть валидная страна и геометрия', () => {
-  for (const province of provinces) {
-    assert.ok(countryById.has(province.countryId), `${province.id}: неизвестная страна`);
-    assert.ok(geometryById.has(province.id), `${province.id}: нет геометрии`);
-    assert.equal(typeof province.name, 'string');
-    assert.ok(province.name.length > 0);
-    assert.ok(province.regiments >= 2, `${province.id}: гарнизон меньше 2`);
-    assert.ok(province.income > 0, `${province.id}: доход <= 0`);
-  }
-});
-
-test('граф соседства симметричен и не содержит висячих ссылок', () => {
-  for (const province of provinces) {
-    for (const neighborId of province.neighbors) {
-      const neighbor = provinceById.get(neighborId);
-      assert.ok(neighbor, `${province.id}: нет соседа ${neighborId}`);
-      assert.ok(neighbor.neighbors.includes(province.id), `${province.id} ↔ ${neighborId} несимметричны`);
-    }
-    for (const neighborId of province.seaNeighbors) {
-      const neighbor = provinceById.get(neighborId);
-      assert.ok(neighbor, `${province.id}: нет морского соседа ${neighborId}`);
-      assert.ok(neighbor.seaNeighbors.includes(province.id), `${province.id} ↔ ${neighborId}: море несимметрично`);
-      assert.ok(!province.neighbors.includes(neighborId), `${province.id}: сухопутная и морская связь дублируются`);
-    }
-  }
-});
-
-test('столицы принадлежат своим странам и помечены в провинциях', () => {
   for (const country of countries) {
-    assert.ok(country.capitalProvinceId, `${country.id}: нет столицы`);
-    const capital = provinceById.get(country.capitalProvinceId);
-    assert.ok(capital, `${country.id}: столичная провинция не найдена`);
-    assert.equal(capital.countryId, country.id, `${country.id}: столица в чужой провинции`);
-    assert.equal(capital.isCapital, true);
+    assert.ok(geometryById.has(country.id), `${country.id}: нет геометрии`);
   }
 });
 
-test('центры провинций лежат в [lon, lat] и попадают в bbox геометрии', () => {
-  for (const province of provinces) {
-    const [lon, lat] = province.center;
-    assert.ok(Number.isFinite(lon) && lon >= -180 && lon <= 180, `${province.id}: lon ${lon}`);
-    assert.ok(Number.isFinite(lat) && lat >= -90 && lat <= 90, `${province.id}: lat ${lat}`);
-
-    let minX = Infinity;
-    let minY = Infinity;
-    let maxX = -Infinity;
-    let maxY = -Infinity;
-    const geometry = geometryById.get(province.id);
-    const polygons = geometry.type === 'Polygon' ? [geometry.coordinates] : geometry.coordinates;
-    for (const rings of polygons) {
-      for (const [x, y] of rings[0]) {
-        if (x < minX) minX = x;
-        if (y < minY) minY = y;
-        if (x > maxX) maxX = x;
-        if (y > maxY) maxY = y;
-      }
-    }
-    const margin = 0.2;
-    assert.ok(
-      lon >= minX - margin && lon <= maxX + margin && lat >= minY - margin && lat <= maxY + margin,
-      `${province.id}: центр [${lon}, ${lat}] вне bbox [${minX}, ${minY}, ${maxX}, ${maxY}]`
-    );
-  }
-});
-
-test('играбельность: не менее 180 стран имеют внешнюю границу', () => {
-  const playable = countries.filter((country) => country.playable);
-  assert.ok(playable.length >= 180, `играбельных стран: ${playable.length}`);
+test('у каждой страны есть доход, население и допустимая местность', () => {
+  const allowed = new Set(['plains', 'forest', 'hills', 'mountains', 'desert', 'marsh', 'urban']);
   for (const country of countries) {
+    assert.equal(typeof country.name, 'string');
+    assert.ok(country.name.length > 0);
+    assert.ok(Number.isFinite(country.income) && country.income > 0, `${country.id}: доход`);
+    assert.ok(Number.isFinite(country.population) && country.population >= 0, `${country.id}: население`);
+    assert.ok(allowed.has(country.terrain), `${country.id}: ${country.terrain}`);
     assert.equal(typeof country.playable, 'boolean');
+  }
+});
+
+test('столицы и центры стран лежат в валидных координатах', () => {
+  let withCapitalName = 0;
+  for (const country of countries) {
+    assert.ok(Array.isArray(country.capital) && country.capital.length === 2, `${country.id}: нет центра`);
+    const [lon, lat] = country.capital;
+    assert.ok(Number.isFinite(lon) && lon >= -180 && lon <= 180, `${country.id}: lon ${lon}`);
+    assert.ok(Number.isFinite(lat) && lat >= -58 && lat <= 85, `${country.id}: lat ${lat}`);
+    if (country.capitalName) {
+      withCapitalName += 1;
+      assert.equal(typeof country.capitalName, 'string');
+    }
+  }
+  assert.ok(withCapitalName >= 190, `столиц с названием: ${withCapitalName}`);
+});
+
+test('граф стран симметричен, сухопутные и морские связи не дублируются', () => {
+  for (const country of countries) {
+    for (const neighborId of country.neighbors) {
+      const neighbor = countryById.get(neighborId);
+      assert.ok(neighbor, `${country.id}: нет соседа ${neighborId}`);
+      assert.ok(neighbor.neighbors.includes(country.id), `${country.id} ↔ ${neighborId} несимметричны`);
+      assert.ok(!country.seaNeighbors.includes(neighborId), `${country.id}: связь и суша, и море`);
+    }
+    for (const neighborId of country.seaNeighbors) {
+      const neighbor = countryById.get(neighborId);
+      assert.ok(neighbor, `${country.id}: нет морского соседа ${neighborId}`);
+      assert.ok(neighbor.seaNeighbors.includes(country.id), `${country.id} ↔ ${neighborId}: море несимметрично`);
+      assert.ok(!country.neighbors.includes(neighborId), `${country.id}: связь и море, и суша`);
+    }
+  }
+});
+
+test('играбельность: не менее 200 стран имеют внешнюю связь', () => {
+  const playable = countries.filter((country) => country.playable);
+  assert.ok(playable.length >= 200, `играбельных стран: ${playable.length}`);
+  for (const country of countries) {
+    const neighbors = country.neighbors.length + country.seaNeighbors.length;
+    assert.equal(country.playable, neighbors > 0, `${country.id}: playable не совпадает со связями`);
   }
 });
 
@@ -113,11 +93,4 @@ test('города: крупные точки мира с валидными к�
   }
   assert.ok(cities.filter((city) => city.capital).length >= 150, 'слишком мало столиц');
   assert.ok(cities.filter((city) => city.population >= 1_000_000).length >= 350, 'слишком мало миллионников');
-});
-
-test('местность входит в известный набор', () => {
-  const allowed = new Set(['plains', 'forest', 'hills', 'mountains', 'desert', 'marsh', 'urban']);
-  for (const province of provinces) {
-    assert.ok(allowed.has(province.terrain), `${province.id}: ${province.terrain}`);
-  }
 });

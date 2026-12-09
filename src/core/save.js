@@ -1,48 +1,52 @@
-// Сохранение партии. В localStorage лежит только динамика: владельцы,
-// полки, казна и журнал. Геометрия и справочники остаются в data/world.
+// Сохранение партии. В localStorage лежат только динамика: владельцы стран,
+// армии, ресурсы и журнал. Геометрия и справочники остаются в data/world.
 
 import { createGame } from './game.js';
-import { refreshCountryStats } from './economy.js';
+import { refreshPowerStats } from './economy.js';
 
-export const SAVE_KEY = 'iron-atlas-save-v1';
-export const SAVE_VERSION = 1;
+export const SAVE_KEY = 'iron-atlas-save-v3';
+export const SAVE_VERSION = 3;
 
 export function serializeSave(state) {
   return {
     version: SAVE_VERSION,
     seed: state.seed,
     rngState: state.rngState,
-    turn: state.turn,
+    time: state.time,
+    monthAccumulator: state.monthAccumulator,
     playerId: state.playerId,
     status: state.status,
-    log: state.log.slice(-80),
-    countries: Object.fromEntries(
-      Object.entries(state.countries).map(([id, country]) => [
+    nextArmyId: state.nextArmyId,
+    log: state.log.slice(-100),
+    powers: Object.fromEntries(
+      Object.entries(state.powers).map(([id, power]) => [
         id,
         {
-          treasury: country.treasury,
-          manpower: country.manpower,
-          alive: country.alive,
-          capitalLost: country.capitalLost
+          treasury: power.treasury,
+          manpower: power.manpower,
+          equipment: power.equipment,
+          alive: power.alive
         }
       ])
     ),
-    provinces: Object.fromEntries(
-      Object.entries(state.provinces).map(([id, province]) => [
-        id,
-        {
-          ownerId: province.ownerId,
-          regiments: province.regiments,
-          moved: province.moved
-        }
-      ])
-    )
+    territories: Object.fromEntries(
+      Object.entries(state.territories).map(([id, territory]) => [id, territory.ownerId])
+    ),
+    armies: state.armies.map((army) => ({
+      id: army.id,
+      ownerId: army.ownerId,
+      countryId: army.countryId,
+      divisions: army.divisions,
+      moving: army.moving ? { ...army.moving } : null,
+      readyAt: army.readyAt ?? 0
+    }))
   };
 }
 
 export function restoreGame(world, save, balance) {
   if (!save || save.version !== SAVE_VERSION) return null;
   if (!world.countriesById.has(save.playerId)) return null;
+  if (!Number.isFinite(Number(save.time)) || Number(save.time) < 1) return null;
 
   const state = createGame(world, {
     playerId: save.playerId,
@@ -51,32 +55,65 @@ export function restoreGame(world, save, balance) {
   });
 
   if (Number.isFinite(Number(save.rngState))) state.rngState = Number(save.rngState) >>> 0;
-  if (Number.isFinite(Number(save.turn)) && Number(save.turn) >= 1) state.turn = Math.floor(Number(save.turn));
+  state.time = Number(save.time);
+  state.monthAccumulator = Number.isFinite(Number(save.monthAccumulator))
+    ? Math.max(0, Math.min(0.999, Number(save.monthAccumulator)))
+    : 0;
+  state.speed = 0;
+  state.lastSpeed = 1;
   if (save.status === 'won' || save.status === 'lost') state.status = save.status;
-  if (Array.isArray(save.log)) state.log = save.log.slice(-80);
+  if (Array.isArray(save.log)) state.log = save.log.slice(-100);
+  if (Number.isFinite(Number(save.nextArmyId))) state.nextArmyId = Number(save.nextArmyId);
 
-  for (const [id, saved] of Object.entries(save.countries ?? {})) {
-    const country = state.countries[id];
-    if (!country) continue;
-    if (Number.isFinite(Number(saved.treasury))) country.treasury = Number(saved.treasury);
-    if (Number.isFinite(Number(saved.manpower))) country.manpower = Math.max(0, Number(saved.manpower));
-    country.capitalLost = Boolean(saved.capitalLost);
+  for (const [id, saved] of Object.entries(save.powers ?? {})) {
+    const power = state.powers[id];
+    if (!power) continue;
+    if (Number.isFinite(Number(saved.treasury))) power.treasury = Math.max(0, Number(saved.treasury));
+    if (Number.isFinite(Number(saved.manpower))) power.manpower = Math.max(0, Number(saved.manpower));
+    if (Number.isFinite(Number(saved.equipment))) power.equipment = Math.max(0, Number(saved.equipment));
+    power.alive = Boolean(saved.alive);
   }
 
-  for (const province of world.provinces) {
-    const saved = save.provinces?.[province.id];
-    if (!saved) return null;
-    const dynamic = state.provinces[province.id];
-    if (!dynamic || !state.countries[saved.ownerId]) return null;
-    dynamic.ownerId = saved.ownerId;
-    const regiments = Number(saved.regiments);
-    dynamic.regiments = Number.isFinite(regiments)
-      ? Math.max(0, Math.round(regiments))
-      : province.regiments;
-    dynamic.moved = Boolean(saved.moved);
+  for (const [id, ownerId] of Object.entries(save.territories ?? {})) {
+    if (!state.territories[id] || !state.powers[ownerId]) return null;
+    state.territories[id].ownerId = ownerId;
   }
 
-  refreshCountryStats(world, state, balance);
+  if (Array.isArray(save.armies)) {
+    const armies = [];
+    for (const saved of save.armies) {
+      if (!saved || !state.powers[saved.ownerId]) return null;
+      if (!world.countriesById.has(saved.countryId)) return null;
+      const divisions = Number(saved.divisions);
+      if (!Number.isFinite(divisions) || divisions < 0) return null;
+
+      let moving = null;
+      if (saved.moving) {
+        if (!world.countriesById.has(saved.moving.fromId)) return null;
+        if (!world.countriesById.has(saved.moving.toId)) return null;
+        const progress = Number(saved.moving.progress);
+        if (!Number.isFinite(progress) || progress < 0 || progress > 1) return null;
+        moving = {
+          fromId: saved.moving.fromId,
+          toId: saved.moving.toId,
+          progress,
+          sea: Boolean(saved.moving.sea)
+        };
+      }
+
+      armies.push({
+        id: String(saved.id),
+        ownerId: saved.ownerId,
+        countryId: saved.countryId,
+        divisions: Math.max(0, Math.round(divisions)),
+        moving,
+        readyAt: Number.isFinite(Number(saved.readyAt)) ? Number(saved.readyAt) : 0
+      });
+    }
+    state.armies = armies;
+  }
+
+  refreshPowerStats(world, state, balance);
   return state;
 }
 
@@ -110,7 +147,7 @@ export function readSaveSummary() {
     if (!save || save.version !== SAVE_VERSION || !save.playerId) return null;
     return {
       playerId: save.playerId,
-      turn: Number(save.turn) || 1,
+      time: Number(save.time) || 1,
       status: save.status ?? 'playing'
     };
   } catch {

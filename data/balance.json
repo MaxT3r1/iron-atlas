@@ -1,28 +1,44 @@
 {
-  "version": 1,
+  "version": 3,
   "startYear": 2026,
   "monthsPerTurn": 1,
   "victoryShare": 0.25,
   "aiVictoryShare": 0.55,
+  "time": {
+    "monthsPerSecond": 1,
+    "speeds": [0, 1, 2, 4]
+  },
   "economy": {
-    "recruitCost": 25,
-    "recruitManpower": 20,
-    "regimentUpkeep": 1,
-    "maxRegimentsPerProvince": 12,
+    "divisionManpower": 20,
+    "divisionEquipment": 15,
+    "divisionUpkeep": 1,
+    "maxDivisionsPerCountry": 12,
     "startingTreasury": 25,
     "startingTreasuryPerIncome": 1,
     "startingManpowerBase": 20,
     "startingManpowerPerMillion": 0.3,
+    "startingEquipmentBase": 10,
+    "startingEquipmentPerIncome": 0.25,
     "manpowerGrowthPerMillion": 0.08,
-    "minManpowerGrowth": 1
+    "minManpowerGrowth": 1,
+    "equipmentProductionPerIncome": 0.15,
+    "minEquipmentProduction": 1
+  },
+  "army": {
+    "startingDivisions": 2,
+    "populationBonusThreshold": 30000000,
+    "incomeBonusThreshold": 50,
+    "maxStartingDivisions": 4,
+    "moveMonths": 1,
+    "seaMoveMonths": 1.8,
+    "cooldownMonths": 0.5,
+    "minAttackDivisions": 2
   },
   "combat": {
     "attackPower": 4,
     "defensePower": 5,
-    "capitalDefenseBonus": 0.25,
     "seaAttackPenalty": 0.3,
-    "maxRounds": 6,
-    "minAttackers": 2
+    "maxRounds": 6
   },
   "terrainDefense": {
     "plains": 1.0,
