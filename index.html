@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="IRON ATLAS — пошаговая стратегия на карте мира в браузере.">
+  <title>IRON ATLAS — карта мира</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="src/styles.css">
+</head>
+<body>
+  <div id="app">
+    <canvas id="map" aria-label="Интерактивная карта мира"></canvas>
+
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true"></span>
+        <div class="brand-text">
+          <h1>IRON ATLAS</h1>
+          <p>Пошаговая стратегия на карте мира</p>
+        </div>
+      </div>
+      <div class="topbar-meta">
+        <span class="badge">M0 · карта</span>
+        <span id="map-stats" class="map-stats">—</span>
+      </div>
+    </header>
+
+    <aside id="info-panel" class="info-panel" aria-live="polite">
+      <div class="info-eyebrow">Территория</div>
+      <h2 id="info-name">Выберите страну</h2>
+      <p id="info-region" class="info-region">Клик по карте — досье территории</p>
+      <dl class="stat-grid">
+        <div>
+          <dt>Население</dt>
+          <dd id="stat-pop">—</dd>
+        </div>
+        <div>
+          <dt>ВВП</dt>
+          <dd id="stat-gdp">—</dd>
+        </div>
+        <div>
+          <dt>Код</dt>
+          <dd id="stat-iso">—</dd>
+        </div>
+      </dl>
+      <p class="info-note">Демо-карта M0: армии, ходы и дипломатия появятся на следующем этапе.</p>
+    </aside>
+
+    <div class="map-controls">
+      <button id="zoom-in" type="button" title="Приблизить (+)" aria-label="Приблизить карту">+</button>
+      <button id="zoom-out" type="button" title="Отдалить (−)" aria-label="Отдалить карту">−</button>
+      <button id="zoom-reset" type="button" title="Сбросить вид (R)" aria-label="Сбросить вид карты">↺</button>
+    </div>
+
+    <div id="map-tooltip" class="map-tooltip" role="tooltip" hidden></div>
+
+    <footer class="hintbar">
+      <span><kbd>Клик</kbd> выбрать</span>
+      <span><kbd>Драг</kbd> панорама</span>
+      <span><kbd>Колесо</kbd> зум</span>
+      <span><kbd>R</kbd> сброс</span>
+      <span class="credit">данные: Natural Earth</span>
+    </footer>
+
+    <div id="loading" class="loading">
+      <div class="loading-card">
+        <div class="spinner" aria-hidden="true"></div>
+        <p id="loading-text">Загрузка карты мира…</p>
+        <p id="loading-hint" class="loading-hint" hidden></p>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="src/main.js"></script>
+</body>
+</html>
