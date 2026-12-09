@@ -581,6 +581,10 @@ function executeAction(toId) {
 
 function handleRecruit() {
   if (!game || game.status !== 'playing' || !selectedId) return;
+  if (game.territories[selectedId]?.ownerId !== game.playerId) {
+    hud.showToast('Создавать дивизии можно только в своей стране.', 'danger');
+    return;
+  }
   const feature = world.featuresById.get(selectedId);
   const templateId = document.getElementById('division-template')?.value || 'infantry';
   const template = world.balance.divisions?.templates?.[templateId];
@@ -602,6 +606,10 @@ function handleRecruit() {
 
 function handleBuild(type) {
   if (!game || game.status !== 'playing' || !selectedId) return;
+  if (game.territories[selectedId]?.ownerId !== game.playerId) {
+    hud.showToast('Строить можно только в своей стране.', 'danger');
+    return;
+  }
   const feature = world.featuresById.get(selectedId);
   const config = world.balance.buildings?.types?.[type];
   const result = buildStructure(world, game, selectedId, type, world.balance);

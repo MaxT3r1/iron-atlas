@@ -267,6 +267,12 @@ async function waitFor(check, { attempts = 80, delay = 200 } = {}) {
 }
 
 function sendUpdateStatus(status) {
+  try {
+    const logFile = path.join(app.getPath('userData'), 'updater.log');
+    fs.appendFileSync(logFile, `${new Date().toISOString()} ${JSON.stringify(status)}\n`);
+  } catch {
+    // Лог автообновления не критичен для игры.
+  }
   if (mainWindow && !mainWindow.isDestroyed()) {
     mainWindow.webContents.send('update-status', status);
   }
