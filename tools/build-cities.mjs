@@ -1,7 +1,7 @@
 // Сборка компактного справочника крупных городов для слоя карты.
 // Источник: Natural Earth Populated Places (public domain).
 //
-// Критерий «крупного» города: население от 1 млн или столица страны.
+// Все населённые пункты Natural Earth: крупные города и небольшие посёлки.
 // Антарктические станции и точки без координат исключены.
 
 import fs from 'node:fs';
@@ -32,8 +32,6 @@ for (const feature of collection.features) {
   if (!Number.isFinite(lon) || !Number.isFinite(lat)) continue;
   if (lon < -180 || lon > 180 || lat < -58 || lat > 85) continue;
 
-  if (!capital && population < 1_000_000) continue;
-
   const neId = Number(props.ne_id);
   const id = Number.isFinite(neId) ? `city-${neId}` : `city-${cities.length + 1}`;
   if (seen.has(id)) continue;
@@ -61,7 +59,7 @@ cities.sort((a, b) => a.population - b.population || a.name.localeCompare(b.name
 fs.writeFileSync(OUTPUT, JSON.stringify(cities));
 const capitals = cities.filter((city) => city.capital).length;
 const million = cities.filter((city) => city.population >= 1_000_000).length;
-console.log(`Городов: ${cities.length} (столиц: ${capitals}, миллионников: ${million})`);
+console.log(`Населённых пунктов: ${cities.length} (столиц: ${capitals}, миллионников: ${million})`);
 console.log(`Файл: ${path.relative(ROOT, OUTPUT)} (${(fs.statSync(OUTPUT).size / 1024).toFixed(1)} КБ)`);
 
 function cleanName(value) {

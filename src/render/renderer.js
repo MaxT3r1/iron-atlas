@@ -204,7 +204,7 @@ export class Renderer {
     ctx.globalCompositeOperation = 'lighter';
     for (const { city, point } of visible) {
       const glow = city.spread * 2.8 * zoomScale;
-      if (glow <= 1) continue;
+      if (glow <= 2.5) continue;
       ctx.globalAlpha = city.glowAlpha;
       ctx.drawImage(this.glowSprite, point.x - glow / 2, point.y - glow / 2, glow, glow);
     }
@@ -400,8 +400,8 @@ function buildCityLights(cities) {
   return cities.map((city) => {
     const random = mulberry32(hashSeed(city.id));
     const millions = Math.max(0.001, (city.population || 0) / 1_000_000);
-    const spread = 0.9 + Math.min(6.5, Math.sqrt(millions) * 1.5);
-    const count = Math.max(4, Math.min(60, Math.round(5 + Math.sqrt(millions) * 10)));
+    const spread = 0.6 + Math.min(6.5, Math.sqrt(millions) * 1.5);
+    const count = Math.max(1, Math.min(60, Math.round(1 + Math.sqrt(millions) * 10)));
     const lights = [];
 
     for (let index = 0; index < count; index += 1) {
@@ -438,7 +438,7 @@ function buildCityLights(cities) {
       ...city,
       spread,
       lights,
-      glowAlpha: Math.min(0.6, 0.3 + millions * 0.015)
+      glowAlpha: Math.min(0.6, 0.18 + millions * 0.012)
     };
   });
 }

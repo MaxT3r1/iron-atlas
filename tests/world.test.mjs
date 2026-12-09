@@ -76,8 +76,8 @@ test('играбельность: не менее 200 стран имеют вн
   }
 });
 
-test('города: крупные точки мира с валидными координатами', () => {
-  assert.ok(cities.length >= 450, `городов: ${cities.length}`);
+test('населённые пункты: все точки мира с валидными координатами', () => {
+  assert.ok(cities.length >= 1200, `населённых пунктов: ${cities.length}`);
   const ids = new Set();
   for (const city of cities) {
     assert.ok(city.id && !ids.has(city.id), `${city.id}: повтор или пустой id`);
@@ -86,10 +86,6 @@ test('города: крупные точки мира с валидными к�
     assert.ok(Number.isFinite(city.lon) && city.lon >= -180 && city.lon <= 180, `${city.id}: lon`);
     assert.ok(Number.isFinite(city.lat) && city.lat >= -58 && city.lat <= 85, `${city.id}: lat`);
     assert.ok(Number.isFinite(city.population) && city.population >= 0, `${city.id}: население`);
-    assert.ok(
-      city.capital === true || city.population >= 1_000_000,
-      `${city.id}: не столица и меньше миллиона`
-    );
   }
   assert.ok(cities.filter((city) => city.capital).length >= 150, 'слишком мало столиц');
   assert.ok(cities.filter((city) => city.population >= 1_000_000).length >= 350, 'слишком мало миллионников');

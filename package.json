@@ -1,6 +1,6 @@
 {
   "name": "iron-atlas",
-  "version": "0.3.2",
+  "version": "0.3.3",
   "private": true,
   "type": "module",
   "description": "IRON ATLAS — turn-based world map strategy in the browser.",
