@@ -1,0 +1,36 @@
+{
+  "version": 1,
+  "startYear": 2026,
+  "monthsPerTurn": 1,
+  "victoryShare": 0.25,
+  "aiVictoryShare": 0.55,
+  "economy": {
+    "recruitCost": 25,
+    "recruitManpower": 20,
+    "regimentUpkeep": 1,
+    "maxRegimentsPerProvince": 12,
+    "startingTreasury": 25,
+    "startingTreasuryPerIncome": 1,
+    "startingManpowerBase": 20,
+    "startingManpowerPerMillion": 0.3,
+    "manpowerGrowthPerMillion": 0.08,
+    "minManpowerGrowth": 1
+  },
+  "combat": {
+    "attackPower": 4,
+    "defensePower": 5,
+    "capitalDefenseBonus": 0.25,
+    "seaAttackPenalty": 0.3,
+    "maxRounds": 6,
+    "minAttackers": 2
+  },
+  "terrainDefense": {
+    "plains": 1.0,
+    "forest": 1.15,
+    "hills": 1.2,
+    "mountains": 1.35,
+    "desert": 1.05,
+    "marsh": 1.15,
+    "urban": 1.25
+  }
+}

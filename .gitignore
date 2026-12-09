@@ -6,6 +6,14 @@ dist/
 .cache/
 *.log
 
+# Сырые геоданные: скачиваются скриптом, в репозиторий не попадают
+data/geo/admin1-10m.geojson
+data/geo/admin1.geojson
+data/geo/populated-places.geojson
+
+# Временные файлы mapshaper
+data/world/.build/
+
 # ОС и редакторы
 .DS_Store
 Thumbs.db

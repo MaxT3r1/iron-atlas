@@ -1,22 +1,35 @@
-// Отрисовка карты: море, сетка координат, территории, подсветка.
+// Отрисовка карты провинций: владельцы, армии, цели приказов и столицы.
 
 import { CONFIG } from '../config.js';
 import { projectLonLat } from '../map/projection.js';
 
+const PLAYER_GOLD = '#ffd166';
+const MOVE_GREEN = '#6fe3a5';
+const ATTACK_RED = '#ff7171';
+
 export class Renderer {
-  constructor(canvas, camera, features) {
+  constructor(canvas, camera, world) {
     this.canvas = canvas;
     this.ctx = canvas.getContext('2d', { alpha: false });
     this.camera = camera;
-    this.features = features;
-    this.featureById = new Map(features.map((feature) => [feature.id, feature]));
-    this.state = { hoverId: null, selectedId: null };
+    this.world = world;
+    this.features = world.features;
+    this.featureById = new Map(this.features.map((feature) => [feature.id, feature]));
+    this.state = {
+      hoverId: null,
+      selectedId: null,
+      sourceId: null,
+      actionMode: null,
+      targetIds: [],
+      game: null,
+      previewCountryId: null
+    };
     this.pixelRatio = 1;
     this.frameHandle = null;
     this.needsDraw = true;
 
     this.borderPath = new Path2D();
-    for (const feature of features) this.borderPath.addPath(feature.path);
+    for (const feature of this.features) this.borderPath.addPath(feature.path);
 
     this.resize();
   }
@@ -61,6 +74,9 @@ export class Renderer {
     const { width, height } = camera;
     const dpr = this.pixelRatio;
     const zoom = camera.zoom;
+    const game = this.state.game;
+    const selectedId = this.state.selectedId;
+    const targets = new Set(this.state.targetIds);
 
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
@@ -74,12 +90,29 @@ export class Renderer {
 
     this.drawGraticule();
 
+    // Заливка провинций по текущему владельцу.
     for (const feature of features) {
-      ctx.fillStyle = feature.color;
+      const owner = this.ownerOf(feature);
+      ctx.fillStyle = owner?.color ?? feature.color;
       ctx.fill(feature.path);
     }
 
-    if (this.state.hoverId && this.state.hoverId !== this.state.selectedId) {
+    const playerId = game?.playerId ?? null;
+    if (playerId) {
+      ctx.fillStyle = CONFIG.colors.playerTint;
+      for (const feature of features) {
+        if (game.provinces[feature.id]?.ownerId === playerId) ctx.fill(feature.path);
+      }
+    }
+
+    if (this.state.previewCountryId) {
+      ctx.fillStyle = 'rgba(255, 209, 102, 0.2)';
+      for (const feature of features) {
+        if (feature.countryId === this.state.previewCountryId) ctx.fill(feature.path);
+      }
+    }
+
+    if (this.state.hoverId && this.state.hoverId !== selectedId) {
       const hovered = this.featureById.get(this.state.hoverId);
       if (hovered) {
         ctx.fillStyle = CONFIG.colors.hoverFill;
@@ -92,7 +125,34 @@ export class Renderer {
     ctx.lineJoin = 'round';
     ctx.stroke(this.borderPath);
 
-    const selected = this.state.selectedId ? this.featureById.get(this.state.selectedId) : null;
+    if (playerId) {
+      ctx.strokeStyle = 'rgba(255, 209, 102, 0.55)';
+      ctx.lineWidth = 1.1 / zoom;
+      for (const feature of features) {
+        if (game.provinces[feature.id]?.ownerId === playerId) ctx.stroke(feature.path);
+      }
+    }
+
+    // Подсветка целей текущего приказа.
+    if (this.state.actionMode) {
+      const color = this.state.actionMode === 'move' ? MOVE_GREEN : ATTACK_RED;
+      const fill = this.state.actionMode === 'move'
+        ? 'rgba(111, 227, 165, 0.2)'
+        : 'rgba(255, 113, 113, 0.2)';
+      ctx.fillStyle = fill;
+      for (const targetId of targets) {
+        const feature = this.featureById.get(targetId);
+        if (feature) ctx.fill(feature.path);
+      }
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 1.8 / zoom;
+      for (const targetId of targets) {
+        const feature = this.featureById.get(targetId);
+        if (feature) ctx.stroke(feature.path);
+      }
+    }
+
+    const selected = selectedId ? this.featureById.get(selectedId) : null;
     if (selected) {
       ctx.fillStyle = CONFIG.colors.selectedFill;
       ctx.fill(selected.path);
@@ -102,6 +162,121 @@ export class Renderer {
       ctx.lineJoin = 'round';
       ctx.stroke(selected.path);
     }
+
+    if (this.state.actionMode && selected) {
+      this.drawSeaRoutes(selected, targets);
+    }
+
+    if (game) this.drawArmies(game);
+
+    if (this.state.previewCountryId && !game) {
+      // На стартовом экране достаточно подсветки страны, без армий.
+    }
+  }
+
+  ownerOf(feature) {
+    const game = this.state.game;
+    const dynamic = game?.provinces[feature.id];
+    if (!dynamic) return feature.country;
+    return this.world.countriesById.get(dynamic.ownerId) ?? feature.country;
+  }
+
+  drawArmies(game) {
+    const { ctx, camera } = this;
+    const dpr = this.pixelRatio;
+    const zoom = camera.zoom;
+    const showAll = zoom >= camera.fitZoom * CONFIG.badges.showAllAtZoomFactor;
+    const selectedId = this.state.selectedId;
+    const hoverId = this.state.hoverId;
+    const sourceId = this.state.sourceId;
+    const targets = new Set(this.state.targetIds);
+    const playerId = game.playerId;
+
+    ctx.save();
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = '600 10px "Segoe UI", system-ui, sans-serif';
+
+    for (const feature of this.features) {
+      const dynamic = game.provinces[feature.id];
+      if (!dynamic) continue;
+
+      const isPlayer = dynamic.ownerId === playerId;
+      const highlighted =
+        feature.id === selectedId ||
+        feature.id === hoverId ||
+        feature.id === sourceId ||
+        targets.has(feature.id);
+      if (!showAll && !isPlayer && !highlighted) continue;
+
+      const point = camera.worldToScreen(feature.centerWorld.x, feature.centerWorld.y);
+      if (point.x < -20 || point.y < -20 || point.x > camera.width + 20 || point.y > camera.height + 20) {
+        continue;
+      }
+
+      const owner = this.world.countriesById.get(dynamic.ownerId);
+      const color = isPlayer ? PLAYER_GOLD : (owner?.color ?? '#dce6f1');
+      const radius = highlighted ? 11 : 9.5;
+      ctx.globalAlpha = dynamic.moved && !highlighted ? 0.58 : 1;
+
+      ctx.beginPath();
+      ctx.arc(point.x, point.y, radius, 0, Math.PI * 2);
+      ctx.fillStyle = CONFIG.colors.badge;
+      ctx.fill();
+      ctx.lineWidth = isPlayer ? 1.8 : 1.3;
+      ctx.strokeStyle = color;
+      ctx.stroke();
+
+      ctx.fillStyle = CONFIG.colors.badgeText;
+      ctx.fillText(String(dynamic.regiments), point.x, point.y + 0.5);
+
+      if (feature.isCapital) {
+        ctx.globalAlpha = dynamic.moved && !highlighted ? 0.58 : 1;
+        ctx.fillStyle = PLAYER_GOLD;
+        const starY = point.y - radius - 6;
+        ctx.beginPath();
+        ctx.moveTo(point.x, starY - 4);
+        ctx.lineTo(point.x + 2.2, starY);
+        ctx.lineTo(point.x, starY + 4);
+        ctx.lineTo(point.x - 2.2, starY);
+        ctx.closePath();
+        ctx.fill();
+      }
+    }
+
+    ctx.globalAlpha = 1;
+    ctx.restore();
+  }
+
+  drawSeaRoutes(source, targets) {
+    const { ctx, camera } = this;
+    const dpr = this.pixelRatio;
+    const mode = this.state.actionMode;
+    const color = mode === 'move' ? MOVE_GREEN : ATTACK_RED;
+    const a = camera.worldToScreen(source.centerWorld.x, source.centerWorld.y);
+
+    ctx.save();
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.setLineDash([7, 7]);
+    ctx.lineWidth = 1.6;
+    ctx.strokeStyle = color;
+    ctx.globalAlpha = 0.75;
+
+    for (const targetId of targets) {
+      if (!source.seaNeighbors.includes(targetId)) continue;
+      const target = this.featureById.get(targetId);
+      if (!target) continue;
+      const b = camera.worldToScreen(target.centerWorld.x, target.centerWorld.y);
+      // Не рисуем линию через весь мир, если провинции на разных краях карты.
+      if (Math.abs(b.x - a.x) > camera.width * 0.7) continue;
+      ctx.beginPath();
+      ctx.moveTo(a.x, a.y);
+      ctx.lineTo(b.x, b.y);
+      ctx.stroke();
+    }
+
+    ctx.restore();
   }
 
   drawGraticule() {

@@ -1,6 +1,11 @@
 // Общие настройки отрисовки и карты.
 
-export const WORLD_GEOJSON_URL = new URL('../data/geo/countries.geojson', import.meta.url);
+export const WORLD_URLS = {
+  provincesGeo: new URL('../data/world/provinces.geojson', import.meta.url),
+  provinces: new URL('../data/world/provinces.json', import.meta.url),
+  countries: new URL('../data/world/countries.json', import.meta.url),
+  balance: new URL('../data/balance.json', import.meta.url)
+};
 
 export const CONFIG = {
   sea: {
@@ -13,10 +18,13 @@ export const CONFIG = {
     border: 'rgba(4, 8, 13, 0.72)',
     hoverFill: 'rgba(255, 255, 255, 0.09)',
     selectedFill: 'rgba(255, 206, 102, 0.26)',
-    selectedStroke: '#ffd166'
+    selectedStroke: '#ffd166',
+    attackStroke: 'rgba(255, 113, 113, 0.92)',
+    moveStroke: 'rgba(111, 227, 165, 0.88)',
+    badge: 'rgba(4, 9, 15, 0.9)',
+    badgeText: '#f2f7fc',
+    playerTint: 'rgba(255, 209, 102, 0.045)'
   },
-  // Приглушённая картографическая палитра. Индекс цвета берётся из MAPCOLOR9
-  // Natural Earth, поэтому соседние страны не окрашиваются одинаково.
   landPalette: [
     '#3f5a4c',
     '#4b5344',
@@ -37,6 +45,13 @@ export const CONFIG = {
     doubleClickStep: 1.8,
     minFitFactor: 0.85,
     maxFitFactor: 80
+  },
+  focus: {
+    minDegrees: 7,
+    padding: 100
+  },
+  badges: {
+    showAllAtZoomFactor: 2.2
   }
 };
 

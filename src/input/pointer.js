@@ -1,4 +1,4 @@
-// Управление камерой и выбором территории мышью, колесом и клавиатурой.
+// Управление камерой, выбором провинции и горячими клавишами.
 
 import { CONFIG } from '../config.js';
 import { pickFeature } from '../map/hit-test.js';
@@ -6,7 +6,17 @@ import { pickFeature } from '../map/hit-test.js';
 const DRAG_THRESHOLD = 5;
 const KEYBOARD_PAN = 90;
 
-export function setupInput({ canvas, camera, features, renderer, hud, onSelect, onReset }) {
+export function setupInput({
+  canvas,
+  camera,
+  features,
+  renderer,
+  hud,
+  onSelect,
+  onCancel,
+  onEndTurn,
+  onReset
+}) {
   let hoveredId = null;
   let dragging = false;
   let moved = false;
@@ -136,7 +146,14 @@ export function setupInput({ canvas, camera, features, renderer, hud, onSelect, 
 
   window.addEventListener('keydown', (event) => {
     const target = event.target;
-    if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) return;
+    if (
+      target instanceof HTMLInputElement ||
+      target instanceof HTMLTextAreaElement ||
+      target instanceof HTMLButtonElement ||
+      target instanceof HTMLSelectElement
+    ) {
+      return;
+    }
 
     let handled = true;
     switch (event.code) {
@@ -164,8 +181,11 @@ export function setupInput({ canvas, camera, features, renderer, hud, onSelect, 
       case 'ArrowDown':
         camera.panBy(0, -KEYBOARD_PAN);
         break;
+      case 'Space':
+        onEndTurn?.();
+        break;
       case 'Escape':
-        onSelect(null);
+        onCancel?.();
         break;
       default:
         handled = false;

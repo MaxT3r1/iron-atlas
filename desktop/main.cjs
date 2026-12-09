@@ -5,6 +5,7 @@
 
 const { app, BrowserWindow, protocol, shell } = require('electron');
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 
 const APP_ROOT = path.resolve(__dirname, '..');
@@ -12,6 +13,16 @@ const APP_SCHEME = 'app';
 const APP_HOST = 'ironatlas';
 const START_URL = `${APP_SCHEME}://${APP_HOST}/index.html`;
 const SMOKE_TEST = process.argv.includes('--smoke-test');
+
+if (SMOKE_TEST) {
+  const smokeData = path.join(os.tmpdir(), 'iron-atlas-smoke-user-data');
+  try {
+    fs.rmSync(smokeData, { recursive: true, force: true });
+  } catch {
+    // Каталог мог не существовать или быть занят — не критично для теста.
+  }
+  app.setPath('userData', smokeData);
+}
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -134,25 +145,84 @@ function runSmokeTest() {
   const timeout = setTimeout(() => {
     console.error('SMOKE_TIMEOUT');
     app.exit(1);
-  }, 30000);
+  }, 45000);
 
   mainWindow.webContents.once('did-finish-load', async () => {
     try {
-      await new Promise((resolve) => setTimeout(resolve, 2500));
-      const state = await mainWindow.webContents.executeJavaScript(`({
-        title: document.title,
-        stats: document.getElementById('map-stats')?.textContent ?? null,
-        loadingHidden: document.getElementById('loading')?.hidden ?? null,
-        hasDebugHook: Boolean(window.__IRON_ATLAS__)
-      })`);
+      const initial = await waitFor(async () => {
+        const state = await mainWindow.webContents.executeJavaScript(`({
+          title: document.title,
+          stats: document.getElementById('map-stats')?.textContent ?? null,
+          startVisible: document.getElementById('start-screen')?.hidden === false,
+          countryRows: document.querySelectorAll('#start-list .country-row').length,
+          startButtonVisible: (() => {
+            const button = document.getElementById('start-campaign');
+            if (!button) return false;
+            const rect = button.getBoundingClientRect();
+            return rect.top >= 0 && rect.bottom <= window.innerHeight;
+          })(),
+          listScroll: (() => {
+            const list = document.querySelector('.country-list');
+            return list ? { client: list.clientHeight, scroll: list.scrollHeight } : null;
+          })(),
+          loadingHidden: document.getElementById('loading')?.hidden ?? null,
+          hasDebugHook: Boolean(window.__IRON_ATLAS__)
+        })`);
+        return state.hasDebugHook && state.startVisible && state.loadingHidden ? state : null;
+      });
 
+      if (!initial?.hasDebugHook || !initial.startVisible) {
+        throw new Error(`Стартовый экран не открылся: ${JSON.stringify(initial)}`);
+      }
+      if (initial.countryRows < 100) {
+        throw new Error(`Слишком короткий список стран: ${initial.countryRows}`);
+      }
+
+      await mainWindow.webContents.executeJavaScript(`window.__IRON_ATLAS__.startGame('de')`);
+      const started = await waitFor(async () => {
+        const state = await mainWindow.webContents.executeJavaScript(`({
+          country: document.getElementById('hud-country')?.textContent ?? null,
+          turn: document.getElementById('hud-turn')?.textContent ?? null,
+          status: window.__IRON_ATLAS__?.game?.status ?? null,
+          startHidden: document.getElementById('start-screen')?.hidden ?? null,
+          panel: document.getElementById('province-name')?.textContent ?? null
+        })`);
+        return state.startHidden === true && state.status === 'playing' ? state : null;
+      });
+
+      if (!started.country?.includes('Германия')) {
+        throw new Error(`Кампания не началась: ${JSON.stringify(started)}`);
+      }
+
+      // Даём кадру перерисоваться после скрытия стартового экрана.
+      await new Promise((resolve) => setTimeout(resolve, 700));
       const image = await mainWindow.webContents.capturePage();
       const outputDir = app.isPackaged ? app.getPath('temp') : path.join(APP_ROOT, 'dist');
       await fs.promises.mkdir(outputDir, { recursive: true });
       const screenshotPath = path.join(outputDir, 'iron-atlas-smoke.png');
       await fs.promises.writeFile(screenshotPath, image.toPNG());
 
-      console.log(`SMOKE_RESULT ${JSON.stringify(state)}`);
+      await mainWindow.webContents.executeJavaScript(`window.__IRON_ATLAS__.endTurn()`);
+      const afterTurn = await waitFor(async () => {
+        const state = await mainWindow.webContents.executeJavaScript(`({
+          turn: window.__IRON_ATLAS__?.game?.turn ?? null,
+          status: window.__IRON_ATLAS__?.game?.status ?? null,
+          treasury: document.getElementById('hud-treasury')?.textContent ?? null
+        })`);
+        return state.turn === 2 ? state : null;
+      });
+
+      const result = {
+        ...initial,
+        gameCountry: started.country,
+        gameTurn: started.turn,
+        gamePanel: started.panel,
+        turnAfterEnd: afterTurn.turn,
+        gameStatus: afterTurn.status,
+        treasuryAfterEnd: afterTurn.treasury
+      };
+
+      console.log(`SMOKE_RESULT ${JSON.stringify(result)}`);
       console.log(`SMOKE_SCREENSHOT ${screenshotPath}`);
       clearTimeout(timeout);
       app.quit();
@@ -162,6 +232,15 @@ function runSmokeTest() {
       app.exit(1);
     }
   });
+}
+
+async function waitFor(check, { attempts = 80, delay = 200 } = {}) {
+  for (let attempt = 0; attempt < attempts; attempt += 1) {
+    const result = await check();
+    if (result) return result;
+    await new Promise((resolve) => setTimeout(resolve, delay));
+  }
+  throw new Error('SMOKE_WAIT_TIMEOUT');
 }
 
 app.whenReady().then(() => {

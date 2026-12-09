@@ -3,9 +3,9 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="IRON ATLAS — пошаговая стратегия на карте мира в браузере.">
+  <meta name="description" content="IRON ATLAS — пошаговая военная стратегия на карте мира в браузере.">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'">
-  <title>IRON ATLAS — карта мира</title>
+  <title>IRON ATLAS — глобальная кампания</title>
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="src/styles.css">
 </head>
@@ -13,61 +13,202 @@
   <div id="app">
     <canvas id="map" aria-label="Интерактивная карта мира"></canvas>
 
-    <header class="topbar">
-      <div class="brand">
-        <span class="brand-mark" aria-hidden="true"></span>
-        <div class="brand-text">
-          <h1>IRON ATLAS</h1>
-          <p>Пошаговая стратегия на карте мира</p>
+    <div id="game-ui" class="game-ui" hidden>
+      <header class="topbar">
+        <div class="brand">
+          <span class="brand-mark" aria-hidden="true"></span>
+          <div class="brand-text">
+            <h1>IRON ATLAS</h1>
+            <p>глобальная кампания · M1</p>
+          </div>
         </div>
-      </div>
-      <div class="topbar-meta">
-        <span class="badge">M0 · карта</span>
-        <span id="map-stats" class="map-stats">—</span>
-      </div>
-    </header>
 
-    <aside id="info-panel" class="info-panel" aria-live="polite">
-      <div class="info-eyebrow">Территория</div>
-      <h2 id="info-name">Выберите страну</h2>
-      <p id="info-region" class="info-region">Клик по карте — досье территории</p>
-      <dl class="stat-grid">
-        <div>
-          <dt>Население</dt>
-          <dd id="stat-pop">—</dd>
+        <div class="hud-country">
+          <span id="hud-country-swatch" class="country-swatch country-swatch-large"></span>
+          <div>
+            <div id="hud-country" class="hud-country-name">—</div>
+            <div class="hud-country-sub">
+              <span id="save-indicator" class="save-indicator">автосохранение</span>
+            </div>
+          </div>
         </div>
-        <div>
-          <dt>ВВП</dt>
-          <dd id="stat-gdp">—</dd>
-        </div>
-        <div>
-          <dt>Код</dt>
-          <dd id="stat-iso">—</dd>
-        </div>
-      </dl>
-      <p class="info-note">Демо-карта M0: армии, ходы и дипломатия появятся на следующем этапе.</p>
-    </aside>
 
-    <div class="map-controls">
-      <button id="zoom-in" type="button" title="Приблизить (+)" aria-label="Приблизить карту">+</button>
-      <button id="zoom-out" type="button" title="Отдалить (−)" aria-label="Отдалить карту">−</button>
-      <button id="zoom-reset" type="button" title="Сбросить вид (R)" aria-label="Сбросить вид карты">↺</button>
+        <div class="resources">
+          <div class="resource">
+            <span>Казна</span>
+            <b id="hud-treasury">—</b>
+          </div>
+          <div class="resource">
+            <span>Доход</span>
+            <b id="hud-income">—</b>
+          </div>
+          <div class="resource">
+            <span>Люди</span>
+            <b id="hud-manpower">—</b>
+          </div>
+          <div class="resource">
+            <span>Ход</span>
+            <b id="hud-turn">—</b>
+          </div>
+          <div class="resource resource-provinces">
+            <span>Провинции</span>
+            <b><span id="hud-provinces">—</span> <small id="hud-share"></small></b>
+          </div>
+          <button id="end-turn" class="button button-primary end-turn" type="button">Завершить ход</button>
+          <button id="menu-button" class="icon-button" type="button" title="Меню кампании" aria-label="Меню кампании">☰</button>
+        </div>
+      </header>
+
+      <aside id="province-panel" class="province-panel" aria-live="polite">
+        <div class="province-head">
+          <span id="province-owner-swatch" class="country-swatch"></span>
+          <div class="province-head-text">
+            <div id="province-owner" class="eyebrow">Карта мира</div>
+            <h2 id="province-name">Выберите провинцию</h2>
+          </div>
+        </div>
+        <p id="province-meta" class="province-meta">Клик по провинции — досье и приказы.</p>
+
+        <dl class="province-stats">
+          <div>
+            <dt>Гарнизон</dt>
+            <dd id="province-regiments">—</dd>
+          </div>
+          <div>
+            <dt>Доход</dt>
+            <dd id="province-income">—</dd>
+          </div>
+          <div>
+            <dt>Местность</dt>
+            <dd id="province-terrain">—</dd>
+          </div>
+          <div>
+            <dt>Население</dt>
+            <dd id="province-population">—</dd>
+          </div>
+        </dl>
+
+        <div class="province-actions">
+          <button id="action-recruit" class="action-button action-recruit" type="button" disabled>
+            Нанять полк <small id="recruit-cost">—</small>
+          </button>
+          <div class="action-row">
+            <button id="action-move" class="action-button" type="button" disabled>Перебросить</button>
+            <button id="action-attack" class="action-button action-attack" type="button" disabled>Атаковать</button>
+          </div>
+        </div>
+
+        <p id="province-hint" class="province-hint">Выберите свою провинцию, чтобы нанимать и наступать.</p>
+      </aside>
+
+      <aside id="log-panel" class="log-panel" aria-live="polite">
+        <div class="log-head">
+          <span class="eyebrow">Журнал кампании</span>
+        </div>
+        <ol id="log-list" class="log-list"></ol>
+      </aside>
+
+      <div class="map-controls">
+        <button id="zoom-in" type="button" title="Приблизить (+)" aria-label="Приблизить карту">+</button>
+        <button id="zoom-out" type="button" title="Отдалить (−)" aria-label="Отдалить карту">−</button>
+        <button id="zoom-reset" type="button" title="Сбросить вид (R)" aria-label="Сбросить вид карты">↺</button>
+      </div>
+
+      <footer class="hintbar">
+        <span><kbd>Клик</kbd> выбрать</span>
+        <span><kbd>Драг</kbd> панорама</span>
+        <span><kbd>Колесо</kbd> зум</span>
+        <span><kbd>Space</kbd> ход</span>
+        <span><kbd>Esc</kbd> отмена</span>
+        <span><kbd>R</kbd> сброс вида</span>
+        <span class="credit">Natural Earth · IRON ATLAS M1</span>
+      </footer>
     </div>
 
     <div id="map-tooltip" class="map-tooltip" role="tooltip" hidden></div>
+    <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
-    <footer class="hintbar">
-      <span><kbd>Клик</kbd> выбрать</span>
-      <span><kbd>Драг</kbd> панорама</span>
-      <span><kbd>Колесо</kbd> зум</span>
-      <span><kbd>R</kbd> сброс</span>
-      <span class="credit">данные: Natural Earth</span>
-    </footer>
+    <div id="start-screen" class="overlay start-screen" hidden>
+      <div class="start-shell">
+        <section class="start-hero">
+          <div class="start-brand">
+            <span class="brand-mark" aria-hidden="true"></span>
+            <div class="brand-text">
+              <h1>IRON ATLAS</h1>
+              <p>глобальная кампания · M1</p>
+            </div>
+          </div>
+
+          <div class="start-copy">
+            <p class="start-kicker">Пошаговая стратегия на карте мира</p>
+            <h2>Мир ждёт<br><em>нового порядка</em></h2>
+            <p class="start-lead">Выберите державу, нанимайте полки и перекраивайте границы. Победа — контроль над четвертью провинций мира.</p>
+          </div>
+
+          <ul class="start-facts">
+            <li><b id="fact-provinces">418</b><span>провинций</span></li>
+            <li><b id="fact-countries">241</b><span>стран</span></li>
+            <li><b id="fact-victory">25%</b><span>мира для победы</span></li>
+          </ul>
+
+          <div class="start-actions">
+            <button id="resume-game" class="button button-primary button-large" type="button" hidden>Вернуться в партию</button>
+            <button id="continue-game" class="button button-primary button-large" type="button" hidden>Продолжить кампанию</button>
+            <button id="random-country" class="button button-large" type="button">Случайная держава</button>
+          </div>
+
+          <p id="start-save-note" class="start-save-note"></p>
+          <p id="map-stats" class="start-map-stats">—</p>
+          <p class="start-disclaimer">Полностью изолированные островные государства в M1 не участвуют: без флота до них не добраться.</p>
+        </section>
+
+        <section class="start-picker">
+          <div class="start-picker-head">
+            <div class="start-picker-title">
+              <span class="eyebrow">Выбор державы</span>
+              <h3>Кто поведёт мир?</h3>
+            </div>
+            <span id="country-count" class="country-count">—</span>
+          </div>
+
+          <div id="start-recommended" class="recommended" aria-label="Крупнейшие державы"></div>
+
+          <label class="search-field">
+            <span class="visually-hidden">Поиск страны</span>
+            <input id="country-search" type="search" placeholder="Поиск по названию или коду…" autocomplete="off" spellcheck="false">
+          </label>
+
+          <div class="country-list-wrap">
+            <div id="start-list" class="country-list" role="listbox" aria-label="Играбельные страны"></div>
+          </div>
+
+          <div class="start-picker-footer">
+            <div id="selected-country" class="selected-country">
+              <div class="selected-country-empty">Выберите державу из списка или нажмите «Случайная держава».</div>
+            </div>
+            <button id="start-campaign" class="button button-primary button-large" type="button" disabled>Начать кампанию</button>
+          </div>
+        </section>
+      </div>
+    </div>
+
+    <div id="result-overlay" class="overlay result-overlay" hidden>
+      <div class="result-card">
+        <div id="result-kicker" class="eyebrow">Кампания завершена</div>
+        <h2 id="result-title">Победа</h2>
+        <p id="result-text"></p>
+        <dl id="result-stats" class="result-stats"></dl>
+        <div class="result-actions">
+          <button id="result-menu" class="button button-primary" type="button">Новая кампания</button>
+          <button id="result-close" class="button" type="button">Посмотреть карту</button>
+        </div>
+      </div>
+    </div>
 
     <div id="loading" class="loading">
       <div class="loading-card">
         <div class="spinner" aria-hidden="true"></div>
-        <p id="loading-text">Загрузка карты мира…</p>
+        <p id="loading-text">Загрузка мира…</p>
         <p id="loading-hint" class="loading-hint" hidden></p>
       </div>
     </div>

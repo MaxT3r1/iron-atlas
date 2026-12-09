@@ -1,104 +1,97 @@
-// Загрузка GeoJSON и подготовка территорий к отрисовке и хит-тесту.
+// Загрузка мира M1: геометрия провинций, справочники и баланс.
 
-import { CONFIG } from '../config.js';
-import { projectRing } from './projection.js';
+import { WORLD_URLS } from '../config.js';
+import { projectLonLat, projectRing } from './projection.js';
 import { boundsOfRing, mergeBounds } from './geometry.js';
-import { CONTINENT_RU, SUBREGION_RU } from '../util/labels.js';
-import { pickPaletteColor } from '../util/color.js';
 
-export async function loadWorld(url) {
-  const response = await fetch(url);
-  if (!response.ok) {
-    throw new Error(`Не удалось загрузить карту: HTTP ${response.status}`);
-  }
+export async function loadWorld() {
+  const [geo, provinces, countries, balance] = await Promise.all([
+    fetchJson(WORLD_URLS.provincesGeo, 'геометрию провинций'),
+    fetchJson(WORLD_URLS.provinces, 'справочник провинций'),
+    fetchJson(WORLD_URLS.countries, 'справочник стран'),
+    fetchJson(WORLD_URLS.balance, 'баланс')
+  ]);
 
-  const geojson = await response.json();
-  if (!geojson || !Array.isArray(geojson.features)) {
-    throw new Error('Файл карты повреждён: нет списка features');
-  }
+  if (!Array.isArray(geo?.features)) throw new Error('Файл провинций повреждён: нет features');
+  if (!Array.isArray(provinces)) throw new Error('Справочник провинций пуст');
+  if (!Array.isArray(countries)) throw new Error('Справочник стран пуст');
 
+  const countriesById = new Map(countries.map((country) => [country.id, country]));
+  const provincesById = new Map(provinces.map((province) => [province.id, province]));
   const features = [];
-  const usedIds = new Set();
   let worldBounds = null;
 
-  geojson.features.forEach((feature, index) => {
-    const geometry = feature.geometry;
-    if (!geometry) return;
+  for (const feature of geo.features) {
+    const id = feature.properties?.id;
+    const meta = provincesById.get(id);
+    if (!meta || !feature.geometry) continue;
 
-    const polygons =
-      geometry.type === 'Polygon'
-        ? [geometry.coordinates]
-        : geometry.type === 'MultiPolygon'
-          ? geometry.coordinates
-          : [];
+    const polygons = geometryPolygons(feature.geometry);
+    if (polygons.length === 0) continue;
 
-    if (polygons.length === 0) return;
-
-    const props = feature.properties ?? {};
-
-    // Антарктида не участвует в кампании: она искажает кадр и не имеет
-    // стратегической ценности. Оставляем её за пределами игрового мира.
-    if (props.CONTINENT === 'Antarctica') return;
-
-    const name = props.NAME_RU || props.NAME || props.ADMIN || `Территория ${index + 1}`;
-    const nameEn = props.NAME_EN || props.NAME || '';
-    const iso = normalizeIso(props.ISO_A2_EH, props.ISO_A2);
-
-    const preparedPolygons = [];
+    const prepared = [];
     let featureBounds = null;
 
     for (const rings of polygons) {
-      if (!Array.isArray(rings) || rings.length === 0) continue;
-
       const projected = rings
         .filter((ring) => Array.isArray(ring) && ring.length >= 3)
         .map((ring) => projectRing(ring));
-
       if (projected.length === 0 || projected[0].length < 3) continue;
 
-      const polygonBounds = boundsOfRing(projected[0]);
-      preparedPolygons.push({ rings: projected, bounds: polygonBounds });
-      featureBounds = mergeBounds(featureBounds, polygonBounds);
+      const bounds = boundsOfRing(projected[0]);
+      prepared.push({ rings: projected, bounds });
+      featureBounds = mergeBounds(featureBounds, bounds);
     }
 
-    if (preparedPolygons.length === 0 || !featureBounds) return;
+    if (prepared.length === 0 || !featureBounds) continue;
 
-    const baseId = `${(iso || 'territory').toLowerCase()}-${slugify(nameEn || name || String(index))}`;
-    const id = usedIds.has(baseId) ? `${baseId}-${index}` : baseId;
-    usedIds.add(id);
-
-    const mapColor = Number(props.MAPCOLOR9);
-    const color =
-      Number.isFinite(mapColor) && mapColor > 0
-        ? CONFIG.landPalette[(mapColor - 1) % CONFIG.landPalette.length]
-        : pickPaletteColor(name, CONFIG.landPalette);
+    const [centerX, centerY] = projectLonLat(meta.center[0], meta.center[1]);
+    const country = countriesById.get(meta.countryId);
 
     features.push({
-      id,
-      name,
-      nameEn,
-      iso,
-      continent: CONTINENT_RU[props.CONTINENT] ?? props.CONTINENT ?? '—',
-      subregion: SUBREGION_RU[props.SUBREGION] ?? props.SUBREGION ?? '',
-      population: normalizeNumber(props.POP_EST),
-      gdp: normalizeNumber(props.GDP_MD),
-      polys: preparedPolygons,
+      ...meta,
+      country,
+      color: country?.color ?? '#4d533f',
+      polys: prepared,
       bbox: featureBounds,
-      color,
-      path: buildPath(preparedPolygons)
+      centerWorld: { x: centerX, y: centerY },
+      path: buildPath(prepared)
     });
 
     worldBounds = mergeBounds(worldBounds, featureBounds);
-  });
-
-  if (features.length === 0) {
-    throw new Error('На карте нет территорий');
   }
 
-  // Крупные территории рисуем первыми, мелкие — поверх и первыми в хит-тесте.
+  if (features.length === 0) throw new Error('На карте нет провинций');
+
+  // Крупные провинции рисуем первыми, мелкие — поверх и первыми в хит-тесте.
   features.sort((a, b) => boundsSize(b.bbox) - boundsSize(a.bbox));
 
-  return { features, bounds: worldBounds };
+  return {
+    features,
+    featuresById: new Map(features.map((feature) => [feature.id, feature])),
+    bounds: worldBounds,
+    countries,
+    countriesById,
+    provinces,
+    provincesById,
+    balance,
+    totalProvinces: features.length
+  };
+}
+
+async function fetchJson(url, label) {
+  const response = await fetch(url);
+  if (!response.ok) {
+    throw new Error(`Не удалось загрузить ${label}: HTTP ${response.status}`);
+  }
+  return response.json();
+}
+
+function geometryPolygons(geometry) {
+  if (!geometry) return [];
+  if (geometry.type === 'Polygon') return [geometry.coordinates];
+  if (geometry.type === 'MultiPolygon') return geometry.coordinates;
+  return [];
 }
 
 function buildPath(polygons) {
@@ -114,26 +107,6 @@ function buildPath(polygons) {
     }
   }
   return path;
-}
-
-function normalizeIso(isoEh, iso) {
-  if (isoEh && isoEh !== '-99') return isoEh;
-  if (iso && iso !== '-99') return iso;
-  return '';
-}
-
-function normalizeNumber(value) {
-  const number = Number(value);
-  return Number.isFinite(number) && number >= 0 ? number : null;
-}
-
-function slugify(value) {
-  return String(value)
-    .normalize('NFKD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '');
 }
 
 function boundsSize(bounds) {

@@ -2,153 +2,261 @@
 
 Единый источник правды по форматам. Все игровые числа и тексты должны жить в `data/`, а не в коде логики.
 
-## 1. Текущая карта (M0)
+## 1. Источники
 
-Файл: `data/geo/countries.geojson` (~3 МБ).
+| Файл | Источник | Размер | В git |
+|---|---|---|---|
+| `data/geo/admin1-10m.geojson` | Natural Earth 1:10m Admin 1 States/Provinces | ~40 МБ | нет |
+| `data/geo/countries.geojson` | Natural Earth 1:50m Admin 0 Countries | ~3 МБ | да (исторически) |
+| `data/geo/populated-places.geojson` | Natural Earth Populated Places | ~5 МБ | нет |
 
-| Параметр | Значение |
-|---|---|
-| Источник | [Natural Earth](https://www.naturalearthdata.com/) 1:50m Admin 0 Countries |
-| Оригинал | `ne_50m_admin_0_countries.geojson` из репозитория `nvkelso/natural-earth-vector` |
-| Лицензия | Public domain |
-| Формат | GeoJSON FeatureCollection, Polygon / MultiPolygon |
-| Объектов | 242, после фильтра Антарктиды — 241 |
+Сырые файлы скачиваются в `data/geo/` и не коммитятся: они большие и воспроизводимы. Временные файлы `mapshaper` лежат в `data/world/.build/` и тоже игнорируются.
 
-Используемые свойства:
+Лицензия Natural Earth — public domain.
 
-| Свойство | Назначение |
-|---|---|
-| `NAME_RU` | русское название территории |
-| `NAME_EN`, `NAME`, `ADMIN` | запасные названия и стабильный англоязычный слаг для id |
-| `ISO_A2_EH`, `ISO_A2` | код страны; `-99` означает «нет кода» |
-| `CONTINENT` | континент, локализуется в `src/util/labels.js` |
-| `SUBREGION` | субрегион, локализуется там же |
-| `POP_EST` | население (оценка Natural Earth) |
-| `GDP_MD` | ВВП в миллионах долларов США |
-| `MAPCOLOR9` | индекс картографической раскраски, чтобы соседи не сливались |
+## 2. Генерация мира (M1)
 
-Правила обработки в `src/map/loader.js`:
+Скрипт: `tools/build-provinces.mjs`. Требует Node.js и `mapshaper` (devDependency).
 
-- Антарктида (`CONTINENT === "Antarctica"`) отбрасывается.
-- Координаты проецируются в Меркатор, широта ограничена ±85.05112878.
-- `id` = `ISO + слаг английского названия`; при коллизии добавляется индекс.
-- Территории сортируются по площади bbox: крупные рисуются первыми, мелкие — поверх и первыми в хит-тесте.
-- Геометрия кэшируется в `Path2D`.
+```powershell
+$env:Path = "C:\Program Files\nodejs;" + $env:Path
+$env:NODE_OPTIONS = "--max-old-space-size=4096"
+node tools/build-provinces.mjs --target=420 --simplify=12% --sea=1.5
+```
 
-Файл не нужно править вручную. Чтобы обновить карту, замените GeoJSON и проверьте названия и ISO-коды.
+Что делает скрипт:
 
-## 2. Провинции (M1)
+1. Читает admin-1 (4578 регионов), admin-0 (241 страна) и populated places.
+2. Отбрасывает Антарктиду и территории без страны admin-0.
+3. Определяет столицу страны по `adm0cap = 1` из populated places.
+4. Кластеризует admin-1 внутри каждой страны: сначала по соседству, затем присоединяет мелкие кластеры к ближайшим, пока не достигнуто целевое число провинций.
+5. Растворяет внутренние границы через `mapshaper -dissolve pid`.
+6. Упрощает геометрию до 12%, округляет координаты до 0.0001°.
+7. Строит сухопутное соседство по общим границам, морское — по расстоянию между берегами (1.5°).
+8. Считает население, ВВП, доход и гарнизон каждой провинции.
+9. Помечает `playable` страны, у которых есть сухопутная или морская связь с другой страной.
+10. Записывает `countries.json`, `provinces.json`, `provinces.geojson`, `manifest.json`.
 
-Целевой файл: `data/world/provinces.geojson` + `data/world/provinces.json`.
+Текущий результат: **241 страна, 418 провинций, 206 играбельных, 132 морских связи, 0 несимметричных связей**.
 
-Геометрия и атрибуты разделены: GeoJSON нужен только рендереру, JSON — логике. Это позволяет менять баланс без пересборки карты.
+## 3. `data/world/provinces.json`
+
+Справочник для логики. Геометрии здесь нет.
 
 ```json
 {
-  "id": "fra-normandie",
-  "name": "Нормандия",
-  "countryId": "fra",
-  "neighbors": ["fra-bretagne", "fra-iledefrance", "fra-hauts-de-france"],
-  "terrain": "plains",
+  "id": "de-berlin",
+  "name": "Берлин",
+  "nameEn": "Berlin",
+  "countryId": "de",
+  "neighbors": ["de-bavaria", "de-north-rhine-westphalia", "dk", "nl-north-holland"],
+  "seaNeighbors": ["se-stockholm"],
+  "terrain": "hills",
   "coastal": true,
-  "island": false,
-  "industry": 3,
-  "population": 2.1,
-  "victoryPoints": 1
+  "isCapital": true,
+  "population": 32291184,
+  "gdp": 1499772,
+  "areaKm2": 138428,
+  "income": 13,
+  "center": [13.3996, 52.5238],
+  "regiments": 4
 }
 ```
 
-Соглашения:
+| Поле | Назначение |
+|---|---|
+| `id` | Стабильный идентификатор: `iso-слаг`, только латиница, цифры и дефис |
+| `name`, `nameEn` | Русское и английское названия |
+| `countryId` | Страна-владелец на старте |
+| `neighbors` | Сухопутные соседи, симметричный граф |
+| `seaNeighbors` | Морские проливы и десантные переходы, симметричный граф |
+| `terrain` | `plains`, `hills`, `mountains`, `forest`, `desert`, `marsh`, `urban` |
+| `coastal` | Есть ли выход к морю |
+| `isCapital` | Столичная провинция: +25% к защите, бейдж столицы |
+| `population` | Население провинции, человек |
+| `gdp` | ВВП провинции, млн долларов |
+| `areaKm2` | Площадь, км² |
+| `income` | Доход в казну за ход |
+| `center` | `[lon, lat]` для бейджа полков и фокуса камеры |
+| `regiments` | Стартовый гарнизон |
 
-- `id` — `iso-регион`, только латиница, цифры и дефис; стабилен между версиями.
-- `neighbors[]` — только сухопутные соседи; морские связи отдельно (`seaNeighbors[]` на M3).
-- `terrain` — одно из: `plains`, `hills`, `mountains`, `forest`, `desert`, `marsh`, `urban`.
-- `industry` — целое 0–10, влияет на производство.
-- `population` — млн человек, влияет на manpower и доход.
-- `victoryPoints` — ценность для условий победы.
+Стартовый гарнизон: **2 полка + 1 за столицу + 1, если население провинции больше 30 млн**. Доход: `1 + floor(sqrt(население_млн) × 1.8) + 2 за столицу`.
 
-Генерация соседства:
+`center` всегда лежит внутри bbox итоговой геометрии: после упрощения мелких островов центр переносится в крупнейший сохранившийся полигон. Это проверяет `tests/world.test.mjs`.
 
-1. Нарезать admin-1 и объединить мелкие регионы.
-2. Найти общие границы между полигонами (buffer + пересечение или общий набор точек).
-3. Построить граф, проверить связность и отсутствие «дыр».
-4. Отдельно проверить острова, проливы, анклавы и эксклавы.
-5. Результат закоммитить как данные, а не вычислять при загрузке.
-
-Инструмент нарезки (`mapshaper`) требует Node.js. До M1 он не нужен.
-
-## 3. Страны
-
-Файл: `data/world/countries.json`.
+## 4. `data/world/countries.json`
 
 ```json
 {
-  "id": "fra",
-  "name": "Франция",
-  "color": "#3d4f5e",
-  "capital": "fra-iledefrance",
-  "treasury": 120,
-  "production": 8,
-  "manpower": 24,
-  "ai": "defensive"
+  "id": "de",
+  "iso": "DE",
+  "name": "Германия",
+  "nameEn": "Germany",
+  "continent": "Европа",
+  "subregion": "Western Europe",
+  "color": "#4d533f",
+  "capitalProvinceId": "de-berlin",
+  "capitalName": "Berlin",
+  "population": 83132799,
+  "gdp": 3861123,
+  "areaKm2": 356163,
+  "income": 32,
+  "provinceCount": 3,
+  "playable": true
 }
 ```
 
-`color` — цвет заливки на карте; позже можно генерировать из флага. `ai` — профиль поведения (M1: `defensive`, `aggressive`, `opportunist`).
+| Поле | Назначение |
+|---|---|
+| `id` | ISO-код в нижнем регистре (для составных стран — свой слаг) |
+| `iso` | ISO 3166-1 alpha-2 в верхнем регистре |
+| `name`, `nameEn` | Названия |
+| `continent`, `subregion` | Регион; континент локализован |
+| `color` | Цвет заливки на карте |
+| `capitalProvinceId` | Стабильная ссылка на столичную провинцию |
+| `capitalName` | Название столицы из populated places |
+| `population`, `gdp`, `areaKm2` | Суммарные значения страны |
+| `income` | Суммарный доход провинций |
+| `provinceCount` | Число провинций |
+| `playable` | `true`, если есть связь с другой страной |
 
-## 4. Юниты
+`country.playable = false` означает, что страна полностью изолирована и в M1 не может участвовать в кампании. На карте она остаётся.
 
-Файл: `data/units.json`.
+## 5. `data/world/provinces.geojson`
+
+FeatureCollection только с геометрией. Каждый feature:
 
 ```json
-[
-  {
-    "id": "infantry",
-    "name": "Пехота",
-    "cost": 20,
-    "upkeep": 1,
-    "attack": 4,
-    "defense": 5,
-    "movement": 1,
-    "manpower": 1,
-    "requiresTech": null
-  }
-]
+{
+  "type": "Feature",
+  "properties": { "id": "de-berlin" },
+  "geometry": { "type": "MultiPolygon", "coordinates": [] }
+}
 ```
 
-Значения — черновые, до балансировки. Все числа боя берутся отсюда, а не из `combat.js`.
+Используется рендерером и хит-тестом. Загрузчик `src/map/loader.js` объединяет геометрию со справочником по `id`, проецирует координаты в Меркатор и строит `Path2D`.
 
-## 5. Баланс
+## 6. `data/world/manifest.json`
 
-Файл: `data/balance.json` — глобальные коэффициенты: модификаторы местности, скорость падения организации, доход с промышленности, штрафы окружения, стоимость содержания. Изменение баланса не должно требовать правки кода.
+Служебные метаданные сборки:
 
-## 6. Сохранение (M1)
+```json
+{
+  "version": 1,
+  "generatedAt": "2026-12-09T15:20:54.377Z",
+  "source": "Natural Earth 1:10m admin-1 + 1:50m admin-0",
+  "targetProvinces": 420,
+  "simplify": "12%",
+  "seaDegrees": 1.5,
+  "countries": 241,
+  "provinces": 418,
+  "points": 85278
+}
+```
 
-Формат: JSON с версией.
+## 7. `data/balance.json`
+
+Все числа, которые можно менять без правки кода:
+
+```json
+{
+  "version": 1,
+  "startYear": 2026,
+  "monthsPerTurn": 1,
+  "victoryShare": 0.25,
+  "aiVictoryShare": 0.55,
+  "economy": {
+    "recruitCost": 25,
+    "recruitManpower": 20,
+    "regimentUpkeep": 1,
+    "maxRegimentsPerProvince": 12,
+    "startingTreasury": 25,
+    "startingTreasuryPerIncome": 1,
+    "startingManpowerBase": 20,
+    "startingManpowerPerMillion": 0.3,
+    "manpowerGrowthPerMillion": 0.08,
+    "minManpowerGrowth": 1
+  },
+  "combat": {
+    "attackPower": 4,
+    "defensePower": 5,
+    "capitalDefenseBonus": 0.25,
+    "seaAttackPenalty": 0.3,
+    "maxRounds": 6,
+    "minAttackers": 2
+  },
+  "terrainDefense": {
+    "plains": 1.0,
+    "forest": 1.15,
+    "hills": 1.2,
+    "mountains": 1.35,
+    "desert": 1.05,
+    "marsh": 1.15,
+    "urban": 1.25
+  }
+}
+```
+
+| Ключ | Смысл |
+|---|---|
+| `victoryShare` | Доля провинций мира для победы игрока |
+| `aiVictoryShare` | Доля, после которой лидер ИИ побеждает |
+| `recruitCost`, `recruitManpower` | Цена найма полка |
+| `regimentUpkeep` | Содержание полка за ход |
+| `startingTreasury` + `startingTreasuryPerIncome` | Стартовая казна |
+| `startingManpowerBase` + `startingManpowerPerMillion` | Стартовые людские ресурсы |
+| `manpowerGrowthPerMillion`, `minManpowerGrowth` | Рост людских ресурсов |
+| `attackPower`, `defensePower` | База вероятности убийства в бою |
+| `capitalDefenseBonus` | Бонус защиты столицы |
+| `seaAttackPenalty` | Штраф морской атаки |
+| `maxRounds` | Лимит раундов боя |
+| `minAttackers` | Минимум атакующих полков |
+| `terrainDefense` | Множитель защиты по местности |
+
+## 8. Сохранение (M1)
+
+Ключ localStorage: `iron-atlas-save-v1`. Версия схемы: `1`.
 
 ```json
 {
   "version": 1,
   "seed": 184467,
+  "rngState": 91234,
   "turn": 12,
-  "player": "fra",
-  "countries": {},
-  "provinces": {},
-  "units": [],
-  "events": []
+  "playerId": "de",
+  "status": "playing",
+  "log": [{ "turn": 12, "text": "Вы захватили …", "kind": "capture" }],
+  "countries": {
+    "de": {
+      "treasury": 80,
+      "manpower": 64,
+      "alive": true,
+      "capitalLost": false
+    }
+  },
+  "provinces": {
+    "de-berlin": {
+      "ownerId": "de",
+      "regiments": 4,
+      "moved": false
+    }
+  }
 }
 ```
 
 Правила:
 
-- `version` увеличивается при несовместимых изменениях; миграции — явные функции.
-- Seed сохраняется, чтобы перезапуск боя давал тот же результат.
-- Автосохранение — в localStorage; экспорт — файл `iron-atlas-save.json`.
-- Данные карты в сохранение не дублируются, только ссылки на стабильные `id`.
+- Геометрия и справочники в сохранение не дублируются — только стабильные `id`.
+- `seed` и `rngState` обеспечивают продолжение детерминированной последовательности.
+- `status`: `playing`, `won` или `lost`.
+- Загружается только сохранение с текущей `version`; чужая версия игнорируется.
+- Автосохранение — после каждого действия и конца хода.
+- При завершении кампании сохранение удаляется, чтобы не начинать заново с экрана победы.
 
-## 7. Служебные соглашения
+## 9. Соглашения
 
 - Кодировка всех JSON и JS — UTF-8.
 - Деньги — целые числа в условных единицах, никаких float в казне.
-- Вероятности и броски — только через seeded RNG.
-- Локализация: интерфейс на русском, данные Natural Earth содержат `NAME_RU`; английские названия сохраняются для отладки и будущей локализации.
+- Вероятности и броски — только через seeded RNG (`src/core/rng.js`).
+- Интерфейс на русском; английские названия сохраняются для отладки и будущей локализации.
+- Сгенерированные `data/world/*` коммитятся, сырые `data/geo/*` — нет.

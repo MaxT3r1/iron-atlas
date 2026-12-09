@@ -18,6 +18,8 @@ files:
   - "!tools/**/*"
   - "!build/**/*"
   - "!dist/**/*"
+  - "!data/geo/**/*"
+  - "!data/world/.build/**/*"
   - "!**/*.map"
 
 asar: true
